@@ -16,8 +16,8 @@ Everything you log is stored in the browser on your phone, and it works offline 
 | `sw.js` | Offline support. **Bump `VERSION` whenever you change a file** so phones update |
 | `manifest.webmanifest`, `icon-*.png` | Lets you add it to the home screen as an app |
 
-Your training history is **not** in this repo. It lives in a backup file you restore on the phone
-(see "Moving your data"), so the repo can be public without exposing your log.
+The standalone site (repo root) does not include your training history; only the Claude build in `claude/` does.
+(see "Moving your data").
 
 ## Host it on GitHub Pages (free)
 
@@ -56,3 +56,16 @@ Open it once from the home screen while online; after that it works with no sign
 ## Updating
 
 Edit the files, bump `VERSION` in `sw.js`, commit. Phones get the update the next time the app is opened online.
+
+## Claude-hosted version (`claude/`)
+
+The live app is currently hosted as a Claude artifact. That version is one self-contained file,
+`claude/index.html`, built from the same `app.js` and `exercises.js` plus `claude/head.html` and
+`claude/history.js` (your Excel history, embedded so "last time" works straight away).
+On Claude it saves to your Claude account and syncs between phones; standalone it uses the browser only.
+
+To change the app: edit `app.js` (or `exercises.js`), run `python3 claude/build.py`, commit both,
+and update the artifact with `claude/index.html`.
+
+Note: `claude/history.js` and `claude/index.html` contain your personal training history.
+Keep this repo private, or delete both before making it public.
