@@ -1,6 +1,9 @@
 """Nightly Excel sync, step 2: write the app's rows into Workout_Tracker_Lite.xlsx.
 
-Usage: python3 sync/merge.py <in.xlsx> <rows.json> <out.xlsx>
+Usage: python3 sync/merge.py <in.xlsx> <rows.json> <out.xlsx> [year]
+
+With a year, only that year's workouts are written (one workbook per year:
+2026 -> Workout_Tracker_Lite.xlsx, 2027 -> Workout_Tracker_2027.xlsx).
 
 For each sheet (Log, Cardio, Missed), every date the app has rows for is replaced
 by the app's rows, so running it twice never doubles anything up. Dates the app
@@ -91,8 +94,12 @@ def merge_sheet(ws, ncols, app_rows, extra_clear):
     return True, len(new), removed
 
 
-def main(src, rows_path, out):
+def main(src, rows_path, out, year=None):
     rows = json.load(open(rows_path))
+    if year:
+        y = str(year)
+        for k in ('lift', 'cardio', 'missed', 'sessions'):
+            rows[k] = [r for r in rows.get(k, []) if str(r[0])[:4] == y]
     wb = openpyxl.load_workbook(src)
     ensure = 'Missed' not in wb.sheetnames and bool(rows['missed'])
     if ensure:
@@ -110,8 +117,8 @@ def main(src, rows_path, out):
     if changed:
         wb.calculation.fullCalcOnLoad = True  # Excel recalculates Summary when the file opens
         wb.save(out)
-    print(json.dumps({'changed': changed, 'sheets': summary}))
+    print(json.dumps({'changed': changed, 'year': year, 'sheets': summary}))
 
 
 if __name__ == '__main__':
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:5])
