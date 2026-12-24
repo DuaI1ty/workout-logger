@@ -1,6 +1,6 @@
 # Nightly Excel sync
 
-A scheduled Claude task runs this every night (11 PM Singapore time by default).
+A scheduled Claude task runs this every night (10:43 PM Singapore time).
 It copies the app's lifts, cardio and missed days into
 `Documents/Personal/Fitness/Workout_Tracker_Lite.xlsx` in OneDrive.
 
