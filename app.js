@@ -15,6 +15,8 @@ const SHORT={'Upper A':'Up A','Upper B':'Up B','Lower A':'Lo A','Lower B':'Lo B'
 const CTYPES=['Treadmill','Stationary bike','Rower','Elliptical','Stair climber','Outdoor run','Walk'];
 const EFFORT=['','Very easy','Easy','Easy','Moderate','Moderate','Somewhat hard','Hard','Very hard','Near max','Max'];
 const ZONES=['Zone 1: very light, warm-up or recovery pace','Zone 2: easy, you can still hold a conversation','Zone 3: moderate, talking in short sentences','Zone 4: hard, only a few words at a time','Zone 5: all-out, short intervals only'];
+const NOLIFT=['Cardio','Rest','Missed'];
+const MISS=['Sick','Work','Travel','Other'];
 const TAGS=['Slept badly','Sore','Pain','Felt strong','Short on time'];
 const ICON={today:'M6 4v16M18 4v16M3 8h6M15 8h6M3 16h6M15 16h6M9 12h6',history:'M4 19V5M4 19h16M8 15l4-4 3 3 5-6',plan:'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5',export:'M12 4v11M7 10l5 5 5-5M5 20h14'};
 const LS='wlog.v1';
@@ -69,9 +71,9 @@ function target(k,d,deload,n0){
 function draft(d){ // working copy for date (not saved until changed)
  const w=workoutFor(d);if(w)return JSON.parse(JSON.stringify(w));
  const sess=plannedSession(d);
- return {date:d,session:sess,loc:S.settings.lastLoc||'',deload:false,notes:'',tags:[],ex:(sess==='Cardio'||sess==='Rest')?[]:sessList(sess).map(k=>({o:k,k,x:0,s:[]})),cardio:[]};}
+ return {date:d,session:sess,loc:S.settings.lastLoc||'',deload:false,notes:'',tags:[],ex:NOLIFT.includes(sess)?[]:sessList(sess).map(k=>({o:k,k,x:0,s:[]})),cardio:[]};}
 let W=draft(S.date);
-function setSession(name){const has=(W.ex||[]).some(e=>(e.s||[]).some(Boolean));if(has&&!S.ui.confirmSess){S.ui.confirmSess=name;render();return;}S.ui.confirmSess=null;W.session=name;W.ex=(name==='Cardio'||name==='Rest')?[]:sessList(name).map(k=>({o:k,k,x:0,s:[]}));commit();}
+function setSession(name){const has=(W.ex||[]).some(e=>(e.s||[]).some(Boolean));if(has&&!S.ui.confirmSess){S.ui.confirmSess=name;render();return;}S.ui.confirmSess=null;W.session=name;if(name!=='Missed')delete W.missed;else W.cardio=[];W.ex=NOLIFT.includes(name)?[]:sessList(name).map(k=>({o:k,k,x:0,s:[]}));commit();}
 
 // ---------- saving & sync
 let flushing=false,retryT=null;
@@ -134,15 +136,15 @@ function renderTop(){
  const titles={history:['Your progress','History and bests'],plan:['Change it any week','Split and schedule'],export:['For your Excel workbook','Export']};
  if(S.tab!=='today'){const [a,b]=titles[S.tab];$('top').innerHTML=`<div class="row sp"><span class="mut sm">${a}</span><button type="button" class="sync" id="sync" data-act="sync"></button></div><h1>${b}</h1>`;return;}
  let done=0,total=0;for(const e of W.ex){const n=nSets(e);total+=n;for(let i=0;i<n;i++)if(e.s[i])done++;}
- const sess=W.session;const isLift=sess!=='Cardio'&&sess!=='Rest';
+ const sess=W.session;const isLift=!NOLIFT.includes(sess);
  const cMin=(W.cardio||[]).reduce((a,c)=>a+c.min,0);
- const prog=isLift?`${done} / ${total} sets`:(cMin?cMin+' min cardio':'');
+ const prog=isLift?`${done} / ${total} sets`:sess==='Missed'?(W.missed?esc(W.missed):''):(cMin?cMin+' min cardio':'');
  const rot=SPLITS.find(s=>s.id===S.settings.split).rot;
- const opts=rot.concat(['Cardio','Rest']);
+ const opts=rot.concat(NOLIFT);
  const today=ymd(new Date());
  $('top').innerHTML=`
  <div class="row sp"><label class="row mut sm" style="gap:6px">${svg('M4 6h16v14H4zM4 10h16M8 3v5M16 3v5',16)}<span>${S.date===today?'Today · ':''}${LONG[wdOf(S.date)]}</span><input type="date" id="dt" value="${esc(S.date)}" aria-label="Workout date" style="border:0;background:transparent;font-size:14px;font-weight:600;color:var(--ink);width:8.6em"></label><button type="button" class="sync" id="sync" data-act="sync"></button></div>
- <div class="row sp"><h1>${esc(sess==='Rest'?'Rest day':sess)}</h1><span class="sm b" style="color:var(--acc)">${prog}</span></div>
+ <div class="row sp"><h1>${esc(sess==='Rest'?'Rest day':sess==='Missed'?'Missed day':sess)}</h1><span class="sm b" style="color:var(--acc)">${prog}</span></div>
  ${isLift?`<div class="bar"><b style="width:${total?done/total*100:0}%"></b></div>`:''}
  <div class="scroll" role="group" aria-label="Session">${opts.map(o=>`<button type="button" class="pill" data-act="sess" data-v="${esc(o)}" aria-pressed="${o===sess}">${esc(o)}</button>`).join('')}</div>
  ${S.ui.confirmSess?`<div class="card" style="margin:0"><span class="sm">Switch to ${esc(S.ui.confirmSess)}? Sets you've logged for ${esc(sess)} today will be cleared.</span><div class="row"><button type="button" class="btn" data-act="sessYes">Switch</button><button type="button" class="btn2" data-act="sessNo">Keep ${esc(sess)}</button></div></div>`:''}
@@ -156,6 +158,11 @@ function renderMain(){const m=$('main');m.innerHTML=S.tab==='today'?viewToday():
 
 function viewToday(){
  let h='';
+ if(W.session==='Missed'){
+  h+=`<section class="card"><h2>Why did you miss it?</h2><div class="row wrapx" style="gap:6px" role="group" aria-label="Reason">${MISS.map(r=>`<button type="button" class="chip" data-act="miss" data-v="${r}" aria-pressed="${W.missed===r}">${r}</button>`).join('')}</div>
+  <span class="xs mut">${W.missed?'Saved. Add details in Session notes below if you like.':'Pick a reason. Missed days show in History and export to Excel, and don\'t change your "last time" numbers.'}</span></section>`;
+  h+=`<section class="card"><h2>Session notes</h2><label for="notes" class="xs mut">Details, e.g. fever, late meeting, flight</label><textarea id="notes" rows="3" placeholder="e.g. fever, back Monday">${esc(W.notes)}</textarea></section>`;
+  return h;}
  if(S.ui.reorder){
   return `<section class="card"><div class="row sp"><h2>Reorder today</h2><button type="button" class="btn" style="height:40px" data-act="reoff">Done</button></div><span class="xs mut">Drag the handle to change the order for today. Arrow keys also move the focused one.</span>
   <div class="dlist" data-today="1">${W.ex.map((e,i)=>`<div class="exl" data-i="${i}"><button type="button" class="x grip" data-grip="${i}" aria-label="Drag to reorder ${esc(title(e.k))}">${svg('M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',18)}</button><span>${esc(title(e.k))} <span class="xs mut">· ${esc(parts(e.k).e)}${(e.s||[]).some(Boolean)?' · started':''}</span></span></div>`).join('')}</div>
@@ -209,6 +216,11 @@ function viewHistory(){
  const cs=[];for(const w of Object.values(S.workouts))for(const c of (w.cardio||[]))cs.push({...c,d:w.date});
  cs.sort((a,b)=>a.d<b.d?1:-1);const wk=cs.filter(c=>c.d>=ms);const zm=[0,0,0,0,0];wk.forEach(c=>zm[c.zone-1]+=c.min);
  h+=`<section class="card"><div class="row sp"><h2>Cardio this week</h2><span class="b" style="color:var(--acc)">${wk.reduce((a,c)=>a+c.min,0)} min</span></div><span class="xs mut">${wk.length?zm.map((m,i)=>m?'Zone '+(i+1)+': '+m+' min':'').filter(Boolean).join(' · '):'Nothing logged this week yet.'}</span>${cs.slice(0,6).map(c=>`<div class="hl" style="padding:7px 0"><span class="mut">${dfmt(c.d)}</span><span>${esc(c.type)} · ${c.min} min · zone ${c.zone}</span></div>`).join('')}</section>`;
+ // missed
+ const md=Object.values(S.workouts).filter(w=>w.session==='Missed').sort((a,b)=>a.date<b.date?1:-1);
+ const since=new Date(now);since.setDate(now.getDate()-56);const ss=ymd(since);const recent=md.filter(w=>w.date>=ss);
+ const byR={};recent.forEach(w=>{const r=w.missed||'No reason';byR[r]=(byR[r]||0)+1;});
+ h+=`<section class="card"><div class="row sp"><h2>Missed days</h2><span class="b" style="color:var(--acc)">${recent.length} in 8 weeks</span></div><span class="xs mut">${recent.length?Object.entries(byR).map(([r,n])=>r+': '+n).join(' · '):'None in the last 8 weeks.'}</span>${md.slice(0,5).map(w=>`<div class="hl" style="padding:7px 0"><span class="mut">${dfmt(w.date)}</span><span>${esc(w.missed||'No reason')}${w.notes?' · '+esc(w.notes):''}</span></div>`).join('')}</section>`;
  // lifts
  const keys=new Set();for(const w of Object.values(S.workouts))for(const e of (w.ex||[]))if((e.s||[]).some(Boolean))keys.add(e.k);
  Object.values(SESS).flat().forEach(k=>keys.add(k));Object.values(S.settings.sess).flat().forEach(k=>keys.add(k));
@@ -252,6 +264,8 @@ function liftRows(from){const rows=[];for(const w of Object.values(S.workouts).s
  return rows;}
 function cardioRows(from){const rows=[];for(const w of Object.values(S.workouts).sort((a,b)=>a.date<b.date?-1:1)){if(w.date<from||w.imported)continue;const note=[w.deload?'Deload':'',...(w.tags||[]),w.notes||''].filter(Boolean).join('; ');
  for(const c of (w.cardio||[]))rows.push([w.date,w.loc||'',c.type,c.min,c.effort,c.zone,c.km||'',c.hr||'',note].map(csvq).join(','));}return rows;}
+const MH='Date,Reason,Notes';
+function missedData(from){return Object.values(S.workouts).filter(w=>w.session==='Missed'&&w.date>=from).sort((a,b)=>a.date<b.date?-1:1).map(w=>[w.date,w.missed||'',w.notes||'']);}
 const LH='Date,Location,Movement,Variation,Equipment,Method,W1,R1,W2,R2,W3,R3,W4,R4,W5,R5,W6,R6,Notes',CH='Date,Location,Type,Minutes,Effort,HR zone,Distance km,Avg HR,Notes';
 function viewExport(){
  const from=S.ui.from??(S.settings.lastExport||'2000-01-01');const lr=liftRows(from),cr=cardioRows(from);
@@ -261,6 +275,8 @@ function viewExport(){
  <div class="two"><button type="button" class="btn" data-act="dl" data-v="lift">Download CSV</button><button type="button" class="btn2" data-act="cp" data-v="lift">Copy rows</button></div></section>
  <section class="card"><div class="row sp"><h2>Cardio</h2><span class="xs mut">${cr.length} rows</span></div><p class="sm mut" style="margin:0">Goes to the Cardio sheet.</p><pre>${esc([CH,...cr.slice(-12)].join('\n'))}</pre>
  <div class="two"><button type="button" class="btn" data-act="dl" data-v="cardio">Download CSV</button><button type="button" class="btn2" data-act="cp" data-v="cardio">Copy rows</button></div></section>
+ <section class="card"><div class="row sp"><h2>Missed days</h2><span class="xs mut">${missedData(from).length} rows</span></div><p class="sm mut" style="margin:0">Goes to the Missed sheet, so it never affects your lifting numbers.</p><pre>${esc([MH,...missedData(from).slice(-12).map(r=>r.map(csvq).join(','))].join('\n'))}</pre>
+ <div class="two"><button type="button" class="btn" data-act="dl" data-v="missed">Download CSV</button><button type="button" class="btn2" data-act="cp" data-v="missed">Copy rows</button></div></section>
  <section class="card"><h2>Done pasting?</h2><p class="sm mut" style="margin:0">Mark today as your last export, so next time only new sessions show up.</p><button type="button" class="btn2" data-act="markexp">Mark as exported today</button></section>
  <section class="card"><h2>Backup</h2><p class="sm mut" style="margin:0">${ON_CLAUDE?'Your log syncs to your Claude account. A backup file is still handy':'Your log lives in this browser on this phone only. Download a backup every week or two'}, and restore it on a new phone or browser.</p><div class="two"><button type="button" class="btn" data-act="backup">Download backup</button><button type="button" class="btn2" data-act="restore">Restore backup</button></div><input type="file" id="restoreFile" accept="application/json,.json" hidden></section>`;}
 
@@ -284,6 +300,7 @@ document.addEventListener('click',async ev=>{const b=ev.target.closest('[data-ac
  case 'replan':{const ks=W.ex.map(e=>e.o);S.settings.sess={...S.settings.sess,[W.session]:ks};toast('Saved as the order for '+W.session+'.');commitSettings();break;}
  case 'meth':S.ui.meth=S.ui.meth===ei?null:ei;S.ui.swap=null;render();break;
  case 'setm':{const e=W.ex[ei];e.m=v;if(v!=='U'){const p=e.p;delete e.p;const o=W.ex.find(x=>x.k===p&&x.p===e.k);if(o){delete o.p;}}commit();break;}
+ case 'miss':W.missed=v;commit();break;
  case 'r-':case 'r+':S.ui.edit.r=Math.max(0,S.ui.edit.r+(a==='r+'?1:-1));render();break;
  case 'save':{const ed=S.ui.edit,e=W.ex[ed.ei];if(!e.m)e.m=mOf(e,target(e.k,W.date,W.deload));e.s[ed.i]=[ed.w,ed.r];for(let j=0;j<e.s.length;j++)if(e.s[j]===undefined)e.s[j]=null;S.ui.edit=null;if(W.loc&&st.lastLoc!==W.loc){st.lastLoc=W.loc;S.pending.settings=1;}commit();break;}
  case 'clear':{const ed=S.ui.edit;W.ex[ed.ei].s[ed.i]=null;S.ui.edit=null;commit();break;}
@@ -309,9 +326,9 @@ document.addEventListener('click',async ev=>{const b=ev.target.closest('[data-ac
  case 'sup_unused':{const l=sessList(v).slice();[l[i-1],l[i]]=[l[i],l[i-1]];st.sess={...st.sess,[v]:l};commitSettings();break;}
  case 'sreset':{const s={...st.sess};delete s[v];st.sess=s;commitSettings();break;}
  case 'markexp':st.lastExport=ymd(new Date());S.ui.from=null;commitSettings();toast('Marked as exported.');break;
- case 'dl':case 'cp':{const from=S.ui.from??(st.lastExport||'2000-01-01');const rows=v==='lift'?liftRows(from):cardioRows(from);const head=v==='lift'?LH:CH;
-  if(a==='cp'){const data=(v==='lift'?liftData(from):cardioData(from)).map(asTsv);try{await navigator.clipboard.writeText(data.join('\r\n'));toast(rows.length+' rows copied. Click the first empty cell in column A and paste: each value lands in its own column.');}catch(e){toast('Copy was blocked. Use Download instead.');}break;}
-  saveFile((v==='lift'?'lifts-':'cardio-')+ymd(new Date())+'.csv',[head,...rows].join('\n'),'text/csv');break;}
+ case 'dl':case 'cp':{const from=S.ui.from??(st.lastExport||'2000-01-01');const rows=v==='lift'?liftRows(from):v==='missed'?missedData(from).map(r=>r.map(csvq).join(',')):cardioRows(from);const head=v==='lift'?LH:v==='missed'?MH:CH;
+  if(a==='cp'){const data=(v==='lift'?liftData(from):v==='missed'?missedData(from):cardioData(from)).map(asTsv);try{await navigator.clipboard.writeText(data.join('\r\n'));toast(rows.length+' rows copied. Click the first empty cell in column A and paste: each value lands in its own column.');}catch(e){toast('Copy was blocked. Use Download instead.');}break;}
+  saveFile((v==='lift'?'lifts-':v==='missed'?'missed-':'cardio-')+ymd(new Date())+'.csv',[head,...rows].join('\n'),'text/csv');break;}
  case 'backup':saveFile('workout-backup-'+ymd(new Date())+'.json',JSON.stringify({app:'workout-logger',v:1,settings:S.settings,workouts:S.workouts}),'application/json');break;
  case 'restore':$('restoreFile').click();break;
  }});
