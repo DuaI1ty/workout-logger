@@ -1,6 +1,9 @@
 {
 const SESS=window.SESS||{},ALT=window.ALT||{},MUS=window.MUS||{},BASE=window.BASE||{};
-const LIBKEYS=[...new Set([...Object.keys(MUS),...Object.keys(BASE)])];
+const BUILTIN=[...new Set([...Object.keys(MUS),...Object.keys(BASE)])];
+const custom=()=>(S.settings&&S.settings.custom)||{};
+const libKeys=()=>[...new Set([...BUILTIN,...Object.keys(custom())])];
+const grp=k=>(custom()[k]&&custom()[k].g)||MUS[k]||'Other';
 const ON_CLAUDE=!!(window.claude&&window.claude.use);
 // ---------- constants
 const WD=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
@@ -30,7 +33,7 @@ const dfmt=s=>{const d=parseD(s);return d.getDate()+' '+MON[d.getMonth()];};
 const dlong=s=>WD[wdOf(s)]+' '+dfmt(s);
 const parts=k=>{const [m,v,e]=k.split('|');return {m,v,e};};
 const title=k=>{const p=parts(k);return (p.v==='Standard'||!p.v?'':p.v+' ')+p.m;};
-const range=k=>{const m=parts(k).m;if(m==='Calf Raise')return[15,25];if(m==='Abs'||m==='Bicep Curl')return[8,12];if(['Lateral Raise','Chest Fly','Tricep Extension','Leg Extension','Leg Curl'].includes(m))return[10,15];return[6,10];};
+const range=k=>{const c=custom()[k];if(c&&c.r)return c.r.split('-').map(Number);const m=parts(k).m;if(m==='Split Squat')return[8,12];if(m==='Calf Raise')return[15,25];if(m==='Abs'||m==='Bicep Curl')return[8,12];if(['Lateral Raise','Chest Fly','Tricep Extension','Leg Extension','Leg Curl'].includes(m))return[10,15];return[6,10];};
 const defInc=k=>{const e=parts(k).e;return(e==='Cable'||e==='Machine')?5:2.5;};
 const inc=k=>(S.settings.inc&&S.settings.inc[k])||defInc(k);
 const METH={S:'Straight',D:'Dropset',U:'Superset',R:'Rest-pause',M:'Myo-reps',P:'Pyramid'};
@@ -38,7 +41,7 @@ const MDESC={S:'',D:'Drop the weight each set, no rest',U:'Paired with another e
 const mOf=(e,t)=>e.m||(t&&t.last?t.last[1]:'S')||'S';
 const STEPS=[0.5,1,1.25,2,2.5,5];
 const GROUPS=['Chest','Back','Shoulders','Biceps','Triceps','Quads','Hamstrings','Glutes','Calves','Abdominal','Other'];
-const grouped=(keys,label)=>{const by={};keys.forEach(k=>{const g=MUS[k]||'Other';(by[g]=by[g]||[]).push(k);});return GROUPS.filter(g=>by[g]).map(g=>`<optgroup label="${g==='Abdominal'?'Abs':g}">${by[g].sort((a,b)=>title(a)<title(b)?-1:1).map(k=>`<option value="${esc(k)}">${esc(title(k))} · ${esc(parts(k).e)}</option>`).join('')}</optgroup>`).join('');};
+const grouped=(keys,label)=>{const by={};keys.forEach(k=>{const g=grp(k);(by[g]=by[g]||[]).push(k);});return GROUPS.filter(g=>by[g]).map(g=>`<optgroup label="${g==='Abdominal'?'Abs':g}">${by[g].sort((a,b)=>title(a)<title(b)?-1:1).map(k=>`<option value="${esc(k)}">${esc(title(k))} · ${esc(parts(k).e)}</option>`).join('')}</optgroup>`).join('');};
 const fw=(k,w)=>{w=+w||0;if(parts(k).e==='Bodyweight')return w>0?'BW+'+(+w.toFixed(2)):'BW';return String(+w.toFixed(2));};
 const svg=(d,sz=22)=>`<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 const csvq=t=>{t=String(t??'');return /[",\n]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t;};
@@ -191,8 +194,8 @@ function viewToday(){
   ${mOf(e,t)==='U'?`<label class="row sm"><span style="flex:none">Paired with</span><select data-pair="${ei}"><option value="">Choose…</option>${W.ex.filter((x,j)=>j!==ei).map(x=>`<option value="${esc(x.k)}" ${e.p===x.k?'selected':''}>${esc(title(x.k))}</option>`).join('')}</select></label>`:''}</div>`:''}
   </section>`;});
  if(W.session!=='Cardio'&&W.session!=='Rest'||W.ex.length){
-  const lib=LIBKEYS.filter(k=>!W.ex.some(e=>e.k===k)).sort((a,b)=>title(a)<title(b)?-1:1);
-  h+=`<div class="card"><label for="addex" class="lab">Add an exercise to today</label><div class="row"><select id="addex"><option value="">Choose…</option>${grouped(lib)}</select><button type="button" class="btn2" data-act="addex">Add</button></div></div>`;}
+  const lib=libKeys().filter(k=>!W.ex.some(e=>e.k===k)).sort((a,b)=>title(a)<title(b)?-1:1);
+  h+=`<div class="card"><label for="addex" class="lab">Add an exercise to today</label><div class="row"><select id="addex"><option value="">Choose…</option><option value="__new">+ New exercise…</option>${grouped(lib)}</select><button type="button" class="btn2" data-act="addex">Add</button></div>${S.ui.nx&&S.ui.nx.to==='today'?nxForm():''}</div>`;}
  // cardio
  const cf=S.ui.cf||(S.ui.cf={type:'Treadmill',min:30,effort:5,zone:2,km:0,hr:0});
  h+=`<section class="card"><div class="row sp"><h2>${W.session==='Cardio'?'Cardio':'Cardio (optional)'}</h2><span class="xs mut">${W.session==='Cardio'?'Cardio day':'Add after lifting'}</span></div>
@@ -241,11 +244,25 @@ function viewPlan(){
  <section class="card"><div class="row sp"><h2>Lifting days per week</h2><div class="row" style="gap:4px"><div class="step"><button type="button" data-act="dpw-" aria-label="Fewer days">−</button><span style="min-width:28px;text-align:center">${dpw}</span><button type="button" data-act="dpw+" aria-label="More days">+</button></div></div></div>
  <div class="week" role="group" aria-label="Week">${WD.map((d,i)=>{const lift=st.days[i],c=!lift&&st.cardio[i];return `<button type="button" data-act="day" data-v="${i}" class="${lift?'lift':c?'cardio':''}" aria-label="${LONG[i]}: ${lift?sch[i]:c?'cardio':'rest'}"><b>${d.slice(0,2)}</b><span>${lift?SHORT[sch[i]]:c?'Cardio':'Rest'}</span></button>`;}).join('')}</div>
  <span class="xs mut">Tap a day to cycle it: lifting, cardio, rest. Lifting sessions fill the lifting days in rotation. Each exercise keeps its own history, so switching split never resets your targets.</span></section>`;
- const lib=LIBKEYS.slice().sort((a,b)=>title(a)<title(b)?-1:1);
+ const lib=libKeys().sort((a,b)=>title(a)<title(b)?-1:1);
  for(const r of rot){const l=sessList(r);h+=`<section class="card" style="gap:4px"><div class="row sp"><h2>${esc(r)}</h2>${st.sess[r]?`<button type="button" class="link" data-act="sreset" data-v="${esc(r)}">Reset to default</button>`:''}</div>
  <div class="dlist" data-sess="${esc(r)}">${l.map((k,i)=>`<div class="exl" data-i="${i}"><button type="button" class="x grip" data-grip="${i}" aria-label="Drag to reorder ${esc(title(k))}. Arrow keys also move it.">${svg('M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',18)}</button><span>${esc(title(k))} <span class="xs mut">· ${esc(parts(k).e)}</span></span><button type="button" class="x" data-act="sdel" data-v="${esc(r)}" data-i="${i}" aria-label="Remove ${esc(title(k))}">×</button></div>`).join('')}</div>
- <div class="row" style="padding-top:6px"><select data-sess="${esc(r)}" aria-label="Add exercise to ${esc(r)}"><option value="">Add exercise…</option>${grouped(lib.filter(k=>!l.includes(k)))}</select></div></section>`;}
+ <div class="row" style="padding-top:6px"><select data-sess="${esc(r)}" aria-label="Add exercise to ${esc(r)}"><option value="">Add exercise…</option><option value="__new">+ New exercise…</option>${grouped(lib.filter(k=>!l.includes(k)))}</select></div>${S.ui.nx&&S.ui.nx.to===r?nxForm():''}</section>`;}
+ const ck=Object.keys(custom()).sort((a,b)=>title(a)<title(b)?-1:1);
+ h+=`<section class="card" style="gap:4px"><div class="row sp"><h2>Your exercises</h2><button type="button" class="link" data-act="nxnew">+ New exercise</button></div>
+ ${ck.length?ck.map(k=>`<div class="exl"><span>${esc(title(k))} <span class="xs mut">· ${esc(parts(k).e)} · ${esc(grp(k)==='Abdominal'?'Abs':grp(k))} · ${esc(range(k).join('–'))} reps</span></span><button type="button" class="link" data-act="nxedit" data-v="${esc(k)}">Edit</button><button type="button" class="x" data-act="nxdel" data-v="${esc(k)}" aria-label="Remove ${esc(title(k))}">×</button></div>`).join(''):'<span class="xs mut">Exercises you add yourself show here. They sync to your account and the nightly Excel sync.</span>'}
+ ${S.ui.nx&&S.ui.nx.to==='plan'?nxForm():''}</section>`;
  return h;}
+const EQUIP=['Barbell','Dumbbell','Cable','Machine','Smith Machine','Bodyweight','Kettlebell','Band','Other'];
+const REPS=['6-10','8-12','10-15','15-25'];
+function nxForm(){const n=S.ui.nx;const opt=(arr,v,lab)=>arr.map(x=>`<option value="${esc(x)}"${x===v?' selected':''}>${esc(lab?lab(x):x)}</option>`).join('');
+ return `<div class="card" style="margin:6px 0 0;background:var(--bg)"><h2>${n.edit?'Edit exercise':'New exercise'}</h2>
+ <label class="lab" for="nx-m">Movement</label><input id="nx-m" class="inp" type="text" value="${esc(n.m||'')}" placeholder="e.g. Split Squat" autocomplete="off">
+ <label class="lab" for="nx-v">Variation (optional)</label><input id="nx-v" class="inp" type="text" value="${esc(n.v&&n.v!=='Standard'?n.v:'')}" placeholder="e.g. Bulgarian" autocomplete="off">
+ <div class="two"><label class="lab">Equipment<select id="nx-e">${opt(EQUIP,n.e||'Dumbbell')}</select></label><label class="lab">Muscle group<select id="nx-g">${opt(GROUPS,n.g||'Quads',g=>g==='Abdominal'?'Abs':g)}</select></label></div>
+ <label class="lab">Target reps<select id="nx-r">${opt(REPS,n.r||'8-12',r=>r.replace('-','–'))}</select></label>
+ ${n.edit?'<span class="xs mut">Renaming keeps past logs under the old name.</span>':'<span class="xs mut">Spell it the way you want it in Excel. Each exercise keeps its own history.</span>'}
+ <div class="two"><button type="button" class="btn" data-act="nxsave">${n.edit?'Save':'Add exercise'}</button><button type="button" class="btn2" data-act="nxcancel">Cancel</button></div></div>`;}
 
 const asTsv=r=>r.map(x=>String(x??'').replace(/[\t\r\n]+/g,' ')).join('\t');
 function liftData(from){const rows=[];for(const w of Object.values(S.workouts).sort((a,b)=>a.date<b.date?-1:1)){if(w.date<from||w.imported)continue;
@@ -304,6 +321,18 @@ document.addEventListener('click',async ev=>{const b=ev.target.closest('[data-ac
  case 'meth':S.ui.meth=S.ui.meth===ei?null:ei;S.ui.swap=null;render();break;
  case 'setm':{const e=W.ex[ei];e.m=v;if(v!=='U'){const p=e.p;delete e.p;const o=W.ex.find(x=>x.k===p&&x.p===e.k);if(o){delete o.p;}}commit();break;}
  case 'xsync':st.xsync={...(st.xsync||{}),on:!(st.xsync&&st.xsync.on)};commitSettings();toast(st.xsync.on?'Nightly sync is on. It runs around 11 PM.':'Nightly sync is off.');break;
+ case 'nxnew':S.ui.nx={to:'plan'};render();break;
+ case 'nxcancel':S.ui.nx=null;render();break;
+ case 'nxedit':{const c=custom()[v]||{},p=parts(v);S.ui.nx={to:'plan',edit:v,m:p.m,v:p.v,e:p.e,g:c.g,r:c.r};render();break;}
+ case 'nxdel':{const c={...custom()};delete c[v];st.custom=c;const ss={};for(const r of Object.keys(st.sess||{}))ss[r]=st.sess[r].filter(k=>k!==v);st.sess=ss;commitSettings();toast(title(v)+' removed from your list. Past logs stay in History.');break;}
+ case 'nxsave':{const n=S.ui.nx,cl=x=>($(x).value||'').replace(/[|,]/g,' ').replace(/\s+/g,' ').trim();const m=cl('nx-m');if(!m){toast('Give the exercise a name first.');$('nx-m').focus();break;}
+  const k=m+'|'+(cl('nx-v')||'Standard')+'|'+$('nx-e').value;const c={...custom()};
+  if(!n.edit&&BUILTIN.includes(k)&&!c[k]){S.ui.nx=null;}else{if(n.edit&&n.edit!==k){delete c[n.edit];const ss={};for(const r of Object.keys(st.sess||{}))ss[r]=st.sess[r].map(x=>x===n.edit?k:x);st.sess=ss;if(st.inc&&st.inc[n.edit]!=null){st.inc={...st.inc,[k]:st.inc[n.edit]};delete st.inc[n.edit];}}
+   c[k]={g:$('nx-g').value,r:$('nx-r').value};st.custom=c;}
+  S.ui.nx=null;
+  if(n.to==='today'){if(!W.ex.some(e=>e.k===k)){W.ex.push({o:k,k,x:0,s:[]});if(W.session==='Rest')W.session='Custom';}commit();}
+  else if(n.to!=='plan'){const l=sessList(n.to);if(!l.includes(k))st.sess={...st.sess,[n.to]:l.concat([k])};}
+  commitSettings();toast(n.edit?'Saved.':title(k)+' added.');break;}
  case 'miss':W.missed=v;commit();break;
  case 'r-':case 'r+':S.ui.edit.r=Math.max(0,S.ui.edit.r+(a==='r+'?1:-1));render();break;
  case 'save':{const ed=S.ui.edit,e=W.ex[ed.ei];if(!e.m)e.m=mOf(e,target(e.k,W.date,W.deload));e.s[ed.i]=[ed.w,ed.r];for(let j=0;j<e.s.length;j++)if(e.s[j]===undefined)e.s[j]=null;S.ui.edit=null;if(W.loc&&st.lastLoc!==W.loc){st.lastLoc=W.loc;S.pending.settings=1;}commit();break;}
@@ -313,7 +342,7 @@ document.addEventListener('click',async ev=>{const b=ev.target.closest('[data-ac
  case 'swap':S.ui.swap=S.ui.swap===ei?null:ei;S.ui.meth=null;render();break;
  case 'swapTo':{const e=W.ex[ei];if(e.s.some(Boolean)&&e.k!==v){e.s=[];}e.k=v;e.x=0;S.ui.swap=null;S.ui.edit=null;commit();break;}
  case 'drop':W.ex.splice(ei,1);S.ui.edit=null;S.ui.swap=null;commit();break;
- case 'addex':{const k=$('addex').value;if(!k)break;W.ex.push({o:k,k,x:0,s:[]});if(W.session==='Rest')W.session='Custom';commit();break;}
+ case 'addex':{const k=$('addex').value;if(!k)break;if(k==='__new'){S.ui.nx={to:'today'};render();break;}W.ex.push({o:k,k,x:0,s:[]});if(W.session==='Rest')W.session='Custom';commit();break;}
  case 'ctype':S.ui.cf.type=v;render();break;
  case 'zone':S.ui.cf.zone=+v;render();break;
  case 'c-':case 'c+':{const cf=S.ui.cf,d=a==='c+'?1:-1;if(v==='min')cf.min=Math.max(5,cf.min+5*d);if(v==='effort')cf.effort=Math.min(10,Math.max(1,cf.effort+d));if(v==='km')cf.km=Math.max(0,+(cf.km+0.5*d).toFixed(1));if(v==='hr')cf.hr=d>0?(cf.hr?cf.hr+5:120):(cf.hr<=90?0:cf.hr-5);render();break;}
@@ -343,8 +372,10 @@ document.addEventListener('change',ev=>{const t=ev.target;
  else if(t.id==='wt'&&S.ui.edit){const n=parseFloat(t.value);if(!isNaN(n)&&n>=0)S.ui.edit.w=+n.toFixed(2);}
  else if(t.dataset.pair!==undefined){const e=W.ex[+t.dataset.pair];const old=e.p;e.p=t.value||undefined;const oo=W.ex.find(x=>x.k===old&&x.p===e.k);if(oo)delete oo.p;const o=W.ex.find(x=>x.k===e.p);if(o){o.m='U';o.p=e.k;}commit();}
  else if(t.id==='restoreFile'&&t.files&&t.files[0]){restoreFrom(t.files[0]);t.value='';}
+ else if(t.id==='addex'&&t.value==='__new'){S.ui.nx={to:'today'};render();}
  else if(t.id==='notes'){W.notes=t.value;commit();}
  else if(t.id==='from'){S.ui.from=t.value||'2000-01-01';render();}
+ else if(t.dataset.sess&&t.value==='__new'){S.ui.nx={to:t.dataset.sess};render();}
  else if(t.dataset.sess&&t.value){const r=t.dataset.sess;S.settings.sess={...S.settings.sess,[r]:sessList(r).concat([t.value])};commitSettings();}
 });
 // ---------- drag to reorder (touch + mouse)
