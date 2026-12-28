@@ -2,8 +2,9 @@
 
 Usage: python3 sync/merge.py <in.xlsx> <rows.json> <out.xlsx> [year]
 
-With a year, only that year's workouts are written (one workbook per year:
-2026 -> Workout_Tracker_Lite.xlsx, 2027 -> Workout_Tracker_2027.xlsx).
+With a year, only the workouts that belong in that year's workbook are written
+(2026 -> Workout_Tracker_Lite.xlsx, 2027 -> Workout_Tracker_2027.xlsx). A
+workbook starts on 1 January unless BOOK_STARTS gives another day.
 
 For each sheet (Log, Cardio, Missed), every date the app has rows for is replaced
 by the app's rows, so running it twice never doubles anything up. Dates the app
@@ -18,7 +19,17 @@ import copy, datetime as dt, json, sys
 import openpyxl
 from openpyxl.worksheet.datavalidation import DataValidation
 
+# First day that goes into a year's workbook, where it isn't 1 January.
+# Eric's choice: the week of 28 Dec 2026 stays whole in the 2026 workbook.
+BOOK_STARTS = {2027: '2027-01-04'}
+
 SHEETS = {'Log': 19, 'Cardio': 9, 'Missed': 3}
+
+
+def book_year(date):
+    """The year of the workbook that an ISO date string belongs to."""
+    year = int(date[:4])
+    return year - 1 if date[:10] < BOOK_STARTS.get(year, '') else year
 
 
 def as_date(v):
@@ -97,9 +108,8 @@ def merge_sheet(ws, ncols, app_rows, extra_clear):
 def main(src, rows_path, out, year=None):
     rows = json.load(open(rows_path))
     if year:
-        y = str(year)
         for k in ('lift', 'cardio', 'missed', 'sessions'):
-            rows[k] = [r for r in rows.get(k, []) if str(r[0])[:4] == y]
+            rows[k] = [r for r in rows.get(k, []) if book_year(str(r[0])) == int(year)]
     wb = openpyxl.load_workbook(src)
     ensure = 'Missed' not in wb.sheetnames and bool(rows['missed'])
     if ensure:
