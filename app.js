@@ -3,8 +3,8 @@ const SESS=window.SESS||{},ALT=window.ALT||{},MUS=window.MUS||{},BASE=window.BAS
 const BUILTIN=[...new Set([...Object.keys(MUS),...Object.keys(BASE)])];
 const custom=()=>(S.settings&&S.settings.custom)||{};
 const libKeys=()=>[...new Set([...BUILTIN,...Object.keys(custom())])];
-// Plate-loaded machines Eric counted as 2 sides in his 2026 tracker: he logs the plates on one side
-const PERSIDE=['Squat|Hack|Machine','Calf Raise|Hack|Machine','Leg Press|Standard|Machine','Leg Press|Incline|Machine','Bench Press|Incline|Machine','Overhead Press|Seated|Machine','Row|Seated|Machine','Hip Thrust|Standard|Machine'];
+// Plate-loaded exercises (machines and barbells) Eric counted as 2 sides in his 2026 tracker: he logs the plates on one side
+const PERSIDE=['Squat|Hack|Machine','Calf Raise|Hack|Machine','Leg Press|Standard|Machine','Leg Press|Incline|Machine','Bench Press|Incline|Machine','Overhead Press|Seated|Machine','Row|Seated|Machine','Hip Thrust|Standard|Machine','Bench Press|Flat|Barbell','Bench Press|Incline|Barbell','Deadlift|Romanian|Barbell','Deadlift|Trap Bar|Barbell','Deadlift|Other|Barbell','Hip Thrust|Standard|Barbell','Overhead Press|Standing|Barbell','Row|Bent-Over|Barbell','Squat|Back|Barbell'];
 const perSide=k=>{const o=S.settings&&S.settings.perSide;return o&&k in o?!!o[k]:PERSIDE.includes(k);};
 const grp=k=>(custom()[k]&&custom()[k].g)||MUS[k]||'Other';
 const ON_CLAUDE=!!(window.claude&&window.claude.use);
@@ -255,7 +255,7 @@ function viewPlan(){
  h+=`<section class="card" style="gap:4px"><div class="row sp"><h2>Your exercises</h2><button type="button" class="link" data-act="nxnew">+ New exercise</button></div>
  ${ck.length?ck.map(k=>`<div class="exl"><span>${esc(title(k))} <span class="xs mut">· ${esc(parts(k).e)} · ${esc(grp(k)==='Abdominal'?'Abs':grp(k))} · ${esc(range(k).join('–'))} reps</span></span><button type="button" class="link" data-act="nxedit" data-v="${esc(k)}">Edit</button><button type="button" class="x" data-act="nxdel" data-v="${esc(k)}" aria-label="Remove ${esc(title(k))}">×</button></div>`).join(''):'<span class="xs mut">Exercises you add yourself show here. They sync to your account and the nightly Excel sync.</span>'}
  ${S.ui.nx&&S.ui.nx.to==='plan'?nxForm():''}
- <h2 style="margin-top:10px">Weight per side</h2><span class="xs mut">For plate-loaded machines: type the plates on one side only. The app and Excel mark these "per side".</span>
+ <h2 style="margin-top:10px">Weight per side</h2><span class="xs mut">For anything loaded with plates: type the plates on one side only. The app and Excel mark these "per side".</span>
  ${libKeys().filter(perSide).sort((a,b)=>title(a)<title(b)?-1:1).map(k=>`<div class="exl"><span>${esc(title(k))} <span class="xs mut">· ${esc(parts(k).e)}</span></span><button type="button" class="link" data-act="pside" data-v="${esc(k)}" aria-label="Turn off per side for ${esc(title(k))}">Turn off</button></div>`).join('')}
  <div class="row" style="padding-top:6px"><select id="psadd" aria-label="Turn on per side for another exercise"><option value="">Turn on per side for…</option>${grouped(libKeys().filter(k=>!perSide(k)&&parts(k).e!=='Bodyweight'))}</select></div></section>`;
  return h;}
