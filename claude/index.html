@@ -104,6 +104,9 @@ const SESS=window.SESS||{},ALT=window.ALT||{},MUS=window.MUS||{},BASE=window.BAS
 const BUILTIN=[...new Set([...Object.keys(MUS),...Object.keys(BASE)])];
 const custom=()=>(S.settings&&S.settings.custom)||{};
 const libKeys=()=>[...new Set([...BUILTIN,...Object.keys(custom())])];
+// Plate-loaded machines Eric counted as 2 sides in his 2026 tracker: he logs the plates on one side
+const PERSIDE=['Squat|Hack|Machine','Calf Raise|Hack|Machine','Leg Press|Standard|Machine','Leg Press|Incline|Machine','Bench Press|Incline|Machine','Overhead Press|Seated|Machine','Row|Seated|Machine','Hip Thrust|Standard|Machine'];
+const perSide=k=>{const o=S.settings&&S.settings.perSide;return o&&k in o?!!o[k]:PERSIDE.includes(k);};
 const grp=k=>(custom()[k]&&custom()[k].g)||MUS[k]||'Other';
 const ON_CLAUDE=!!(window.claude&&window.claude.use);
 // ---------- constants
@@ -281,11 +284,11 @@ function viewToday(){
   let rows='';
   for(let i=0;i<n;i++){const lg=e.s[i],ed=S.ui.edit&&S.ui.edit.ei===ei&&S.ui.edit.i===i?S.ui.edit:null;const l=ls[i];
    rows+=`<div class="set ${ed?'open':lg?'done':''}"><button type="button" class="grid4" data-act="set" data-e="${ei}" data-i="${i}" aria-expanded="${!!ed}"><span class="b mut">${i+1}<\/span><span class="mut">${l?fw(k,l[0])+' × '+l[1]:'–'}<\/span><span class="today">${lg?fw(k,lg[0])+' × '+lg[1]:fw(k,tg[i].w)+' × '+tg[i].r}<\/span><span>${lg?'<span style="color:var(--ok)">'+svg('M5 12l5 5L20 7',20)+'<\/span>':''}<\/span><\/button>
-   ${ed?`<div class="ed"><div class="two"><div><label class="lab" for="wt">Weight (kg${parts(k).e==='Bodyweight'?' added':''})<\/label><div class="step"><button type="button" data-act="w-" aria-label="Less weight">−<\/button><input id="wt" type="number" inputmode="decimal" step="any" min="0" value="${+ed.w}" style="width:4.2em;border:0;background:transparent;text-align:center;font-size:17px;font-weight:700"><button type="button" data-act="w+" aria-label="More weight">+<\/button><\/div><\/div><div><span class="lab">Reps<\/span><div class="step"><button type="button" data-act="r-" aria-label="Fewer reps">−<\/button><span>${ed.r}<\/span><button type="button" data-act="r+" aria-label="More reps">+<\/button><\/div><\/div><\/div>
+   ${ed?`<div class="ed"><div class="two"><div><label class="lab" for="wt">Weight (kg${parts(k).e==='Bodyweight'?' added':perSide(k)?' per side':''})<\/label><div class="step"><button type="button" data-act="w-" aria-label="Less weight">−<\/button><input id="wt" type="number" inputmode="decimal" step="any" min="0" value="${+ed.w}" style="width:4.2em;border:0;background:transparent;text-align:center;font-size:17px;font-weight:700"><button type="button" data-act="w+" aria-label="More weight">+<\/button><\/div><\/div><div><span class="lab">Reps<\/span><div class="step"><button type="button" data-act="r-" aria-label="Fewer reps">−<\/button><span>${ed.r}<\/span><button type="button" data-act="r+" aria-label="More reps">+<\/button><\/div><\/div><\/div>
    <div class="row wrapx" style="gap:6px" role="group" aria-label="Weight step for ${esc(title(k))}"><span class="xs mut">+/− step:<\/span>${STEPS.map(x=>`<button type="button" class="chip" style="height:32px;padding:0 10px" data-act="step" data-v="${x}" aria-pressed="${inc(k)===x}">${x} kg<\/button>`).join('')}<\/div>
    <div class="row"><button type="button" class="btn" style="flex:1" data-act="save">Save set<\/button>${lg?'<button type="button" class="btn2" data-act="clear">Clear<\/button>':''}<\/div><\/div>`:''}<\/div>`;}
   const alts=(ALT[e.o]||[]).filter(a=>a!==k);if(k!==e.o)alts.unshift(e.o);
-  h+=`<section class="card"><div class="row sp" style="align-items:flex-start"><div><h2>${esc(title(k))}<\/h2><div class="xs mut">${esc(parts(k).e)} · ${lo}–${hi} reps${mOf(e,t)!=='S'?' · <b style="color:var(--acc)">'+METH[mOf(e,t)].toLowerCase()+'<\/b>'+(mOf(e,t)==='U'&&e.p?' with '+esc(title(e.p)):''):''}<\/div>${k!==e.o?`<div class="xs b" style="color:var(--up)">Swapped today for ${esc(title(e.o))} (${esc(parts(e.o).e.toLowerCase())})<\/div>`:''}<\/div>${tag}<\/div>
+  h+=`<section class="card"><div class="row sp" style="align-items:flex-start"><div><h2>${esc(title(k))}<\/h2><div class="xs mut">${esc(parts(k).e)} · ${lo}–${hi} reps${perSide(k)?' · <b>per side<\/b>':''}${mOf(e,t)!=='S'?' · <b style="color:var(--acc)">'+METH[mOf(e,t)].toLowerCase()+'<\/b>'+(mOf(e,t)==='U'&&e.p?' with '+esc(title(e.p)):''):''}<\/div>${k!==e.o?`<div class="xs b" style="color:var(--up)">Swapped today for ${esc(title(e.o))} (${esc(parts(e.o).e.toLowerCase())})<\/div>`:''}<\/div>${tag}<\/div>
   <div class="grid4 hd"><span>Set<\/span><span>Last time<\/span><span>Today<\/span><span><\/span><\/div>${rows}
   <div class="two"><button type="button" class="ghost" data-act="add" data-e="${ei}" ${n>=6?'disabled':''}>+ Add set<\/button><button type="button" class="ghost" data-act="rem" data-e="${ei}" ${n<=1?'disabled':''}>− Remove set<\/button><\/div>
   <div class="row"><span class="xs mut" style="flex:1;padding-left:4px">${note}<\/span><button type="button" class="link" data-act="meth" data-e="${ei}" aria-expanded="${S.ui.meth===ei}">${svg('M4 6h16M4 12h10M4 18h6',16)}Method<\/button>${alts.length?`<button type="button" class="link" data-act="swap" data-e="${ei}" aria-expanded="${S.ui.swap===ei}">${svg('M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7',16)}Swap<\/button>`:''}<button type="button" class="link" data-act="drop" data-e="${ei}" aria-label="Remove ${esc(title(k))} from today">${svg('M6 6l12 12M18 6L6 18',16)}<\/button><\/div>
@@ -333,7 +336,7 @@ function viewHistory(){
  for(const {k,h:hh} of list){const r=hh.slice(-8);const tops=r.map(x=>x[2].reduce((b,s)=>s[0]>b[0]||(s[0]===b[0]&&s[1]>b[1])?s:b,x[2][0]));const ws=tops.map(t=>+t[0]);
   const mn=Math.min(...ws),mx=Math.max(...ws),n=ws.length;const pts=ws.map((w,i)=>[4+i*(72/Math.max(1,n-1)),24-(mx===mn?10:(w-mn)/(mx-mn)*20)]);
   const best=tops.reduce((b,s)=>s[0]>b[0]||(s[0]===b[0]&&s[1]>b[1])?s:b,tops[0]);const diff=ws[n-1]-ws[0];const open=S.ui.hsel===k;
-  h+=`<section class="card hcard"><button type="button" class="hrow" data-act="hsel" data-v="${esc(k)}" aria-expanded="${open}"><div style="flex:1;display:flex;flex-direction:column;gap:2px"><span class="b" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(title(k))}<\/span><span class="xs mut">${esc(parts(k).e)} · best ${fw(k,best[0])} × ${best[1]} · ${diff===0?'flat':(diff>0?'up ':'down ')+Math.abs(+diff.toFixed(2))+' kg'}<\/span><\/div>
+  h+=`<section class="card hcard"><button type="button" class="hrow" data-act="hsel" data-v="${esc(k)}" aria-expanded="${open}"><div style="flex:1;display:flex;flex-direction:column;gap:2px"><span class="b" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(title(k))}<\/span><span class="xs mut">${esc(parts(k).e)} · best ${fw(k,best[0])}${perSide(k)?' per side':''} × ${best[1]} · ${diff===0?'flat':(diff>0?'up ':'down ')+Math.abs(+diff.toFixed(2))+' kg'}<\/span><\/div>
   <svg class="spark" width="80" height="28" viewBox="0 0 80 28" aria-hidden="true"><polyline points="${pts.map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ')}" fill="none" stroke="var(--acc)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${pts[n-1][0].toFixed(1)}" cy="${pts[n-1][1].toFixed(1)}" r="3" fill="var(--acc)"/><\/svg><\/button>
   ${open?r.slice().reverse().map(x=>`<div class="hl"><span class="mut">${dfmt(x[0])}<\/span><span>${x[2].map(s=>fw(k,s[0])+'×'+s[1]).join(', ')}${x[1]!=='S'&&METH[x[1]]?' ('+METH[x[1]].toLowerCase()+')':''}<\/span><\/div>`).join(''):''}<\/section>`;}
  h+='<p class="xs mut" style="padding:0 4px">History before this app comes from your Excel log (up to 10 sessions per exercise). Deload sessions are left out of trends.<\/p>';
@@ -352,7 +355,10 @@ function viewPlan(){
  const ck=Object.keys(custom()).sort((a,b)=>title(a)<title(b)?-1:1);
  h+=`<section class="card" style="gap:4px"><div class="row sp"><h2>Your exercises<\/h2><button type="button" class="link" data-act="nxnew">+ New exercise<\/button><\/div>
  ${ck.length?ck.map(k=>`<div class="exl"><span>${esc(title(k))} <span class="xs mut">· ${esc(parts(k).e)} · ${esc(grp(k)==='Abdominal'?'Abs':grp(k))} · ${esc(range(k).join('–'))} reps<\/span><\/span><button type="button" class="link" data-act="nxedit" data-v="${esc(k)}">Edit<\/button><button type="button" class="x" data-act="nxdel" data-v="${esc(k)}" aria-label="Remove ${esc(title(k))}">×<\/button><\/div>`).join(''):'<span class="xs mut">Exercises you add yourself show here. They sync to your account and the nightly Excel sync.<\/span>'}
- ${S.ui.nx&&S.ui.nx.to==='plan'?nxForm():''}<\/section>`;
+ ${S.ui.nx&&S.ui.nx.to==='plan'?nxForm():''}
+ <h2 style="margin-top:10px">Weight per side<\/h2><span class="xs mut">For plate-loaded machines: type the plates on one side only. The app and Excel mark these "per side".<\/span>
+ ${libKeys().filter(perSide).sort((a,b)=>title(a)<title(b)?-1:1).map(k=>`<div class="exl"><span>${esc(title(k))} <span class="xs mut">· ${esc(parts(k).e)}<\/span><\/span><button type="button" class="link" data-act="pside" data-v="${esc(k)}" aria-label="Turn off per side for ${esc(title(k))}">Turn off<\/button><\/div>`).join('')}
+ <div class="row" style="padding-top:6px"><select id="psadd" aria-label="Turn on per side for another exercise"><option value="">Turn on per side for…<\/option>${grouped(libKeys().filter(k=>!perSide(k)&&parts(k).e!=='Bodyweight'))}<\/select><\/div><\/section>`;
  return h;}
 const EQUIP=['Barbell','Dumbbell','Cable','Machine','Smith Machine','Bodyweight','Kettlebell','Band','Other'];
 const REPS=['6-10','8-12','10-15','15-25'];
@@ -362,6 +368,7 @@ function nxForm(){const n=S.ui.nx;const opt=(arr,v,lab)=>arr.map(x=>`<option val
  <label class="lab" for="nx-v">Variation (optional)<\/label><input id="nx-v" class="inp" type="text" value="${esc(n.v&&n.v!=='Standard'?n.v:'')}" placeholder="e.g. Bulgarian" autocomplete="off">
  <div class="two"><label class="lab">Equipment<select id="nx-e">${opt(EQUIP,n.e||'Dumbbell')}<\/select><\/label><label class="lab">Muscle group<select id="nx-g">${opt(GROUPS,n.g||'Quads',g=>g==='Abdominal'?'Abs':g)}<\/select><\/label><\/div>
  <label class="lab">Target reps<select id="nx-r">${opt(REPS,n.r||'8-12',r=>r.replace('-','–'))}<\/select><\/label>
+ <label class="row sm" style="gap:8px"><input type="checkbox" id="nx-ps"${n.ps?' checked':''}> Plate-loaded: I log the weight on one side<\/label>
  ${n.edit?'<span class="xs mut">Renaming keeps past logs under the old name.<\/span>':'<span class="xs mut">Spell it the way you want it in Excel. Each exercise keeps its own history.<\/span>'}
  <div class="two"><button type="button" class="btn" data-act="nxsave">${n.edit?'Save':'Add exercise'}<\/button><button type="button" class="btn2" data-act="nxcancel">Cancel<\/button><\/div><\/div>`;}
 
@@ -369,7 +376,7 @@ const asTsv=r=>r.map(x=>String(x??'').replace(/[\t\r\n]+/g,' ')).join('\t');
 function liftData(from){const rows=[];for(const w of Object.values(S.workouts).sort((a,b)=>a.date<b.date?-1:1)){if(w.date<from||w.imported)continue;
  const note=[w.deload?'Deload':'',...(w.tags||[]),w.notes||''].filter(Boolean);
  for(const e of (w.ex||[])){const s=(e.s||[]);if(!s.some(Boolean))continue;const p=parts(e.k);const cells=[];for(let i=0;i<6;i++){const x=s[i];cells.push(x?x[0]:'',x?x[1]:'');}
-  const n=note.slice();if(e.k!==e.o)n.push('Swap for '+title(e.o)+' ('+parts(e.o).e+')');if(e.p)n.push('Superset with '+title(e.p));
+  const n=note.slice();if(perSide(e.k))n.unshift('Per side');if(e.k!==e.o)n.push('Swap for '+title(e.o)+' ('+parts(e.o).e+')');if(e.p)n.push('Superset with '+title(e.p));
   rows.push([w.date,w.loc||'',p.m,p.v,p.e,METH[e.m||mOf(e,target(e.k,w.date,false))]||'Straight',...cells,n.join('; ')]);}}
  return rows;}
 function cardioData(from){const rows=[];for(const w of Object.values(S.workouts).sort((a,b)=>a.date<b.date?-1:1)){if(w.date<from||w.imported)continue;const note=[w.deload?'Deload':'',...(w.tags||[]),w.notes||''].filter(Boolean).join('; ');
@@ -377,7 +384,7 @@ function cardioData(from){const rows=[];for(const w of Object.values(S.workouts)
 function liftRows(from){const rows=[];for(const w of Object.values(S.workouts).sort((a,b)=>a.date<b.date?-1:1)){if(w.date<from||w.imported)continue;
  const note=[w.deload?'Deload':'',...(w.tags||[]),w.notes||''].filter(Boolean);
  for(const e of (w.ex||[])){const s=(e.s||[]);if(!s.some(Boolean))continue;const p=parts(e.k);const cells=[];for(let i=0;i<6;i++){const x=s[i];cells.push(x?x[0]:'',x?x[1]:'');}
-  const n=note.slice();if(e.k!==e.o)n.push('Swap for '+title(e.o)+' ('+parts(e.o).e+')');if(e.p)n.push('Superset with '+title(e.p));
+  const n=note.slice();if(perSide(e.k))n.unshift('Per side');if(e.k!==e.o)n.push('Swap for '+title(e.o)+' ('+parts(e.o).e+')');if(e.p)n.push('Superset with '+title(e.p));
   rows.push([w.date,w.loc||'',p.m,p.v,p.e,METH[e.m||mOf(e,target(e.k,w.date,false))]||'Straight',...cells,n.join('; ')].map(csvq).join(','));}}
  return rows;}
 function cardioRows(from){const rows=[];for(const w of Object.values(S.workouts).sort((a,b)=>a.date<b.date?-1:1)){if(w.date<from||w.imported)continue;const note=[w.deload?'Deload':'',...(w.tags||[]),w.notes||''].filter(Boolean).join('; ');
@@ -422,14 +429,16 @@ document.addEventListener('click',async ev=>{const b=ev.target.closest('[data-ac
  case 'meth':S.ui.meth=S.ui.meth===ei?null:ei;S.ui.swap=null;render();break;
  case 'setm':{const e=W.ex[ei];e.m=v;if(v!=='U'){const p=e.p;delete e.p;const o=W.ex.find(x=>x.k===p&&x.p===e.k);if(o){delete o.p;}}commit();break;}
  case 'xsync':st.xsync={...(st.xsync||{}),on:!(st.xsync&&st.xsync.on)};commitSettings();toast(st.xsync.on?'Nightly sync is on. It runs around 11 PM.':'Nightly sync is off.');break;
+ case 'pside':st.perSide={...(st.perSide||{}),[v]:!perSide(v)};commitSettings();toast(title(v)+(perSide(v)?': weight is per side.':': weight is the full load.'));break;
  case 'nxnew':S.ui.nx={to:'plan'};render();break;
  case 'nxcancel':S.ui.nx=null;render();break;
- case 'nxedit':{const c=custom()[v]||{},p=parts(v);S.ui.nx={to:'plan',edit:v,m:p.m,v:p.v,e:p.e,g:c.g,r:c.r};render();break;}
+ case 'nxedit':{const c=custom()[v]||{},p=parts(v);S.ui.nx={to:'plan',edit:v,m:p.m,v:p.v,e:p.e,g:c.g,r:c.r,ps:perSide(v)};render();break;}
  case 'nxdel':{const c={...custom()};delete c[v];st.custom=c;const ss={};for(const r of Object.keys(st.sess||{}))ss[r]=st.sess[r].filter(k=>k!==v);st.sess=ss;commitSettings();toast(title(v)+' removed from your list. Past logs stay in History.');break;}
  case 'nxsave':{const n=S.ui.nx,cl=x=>($(x).value||'').replace(/[|,]/g,' ').replace(/\s+/g,' ').trim();const m=cl('nx-m');if(!m){toast('Give the exercise a name first.');$('nx-m').focus();break;}
   const k=m+'|'+(cl('nx-v')||'Standard')+'|'+$('nx-e').value;const c={...custom()};
   if(!n.edit&&BUILTIN.includes(k)&&!c[k]){S.ui.nx=null;}else{if(n.edit&&n.edit!==k){delete c[n.edit];const ss={};for(const r of Object.keys(st.sess||{}))ss[r]=st.sess[r].map(x=>x===n.edit?k:x);st.sess=ss;if(st.inc&&st.inc[n.edit]!=null){st.inc={...st.inc,[k]:st.inc[n.edit]};delete st.inc[n.edit];}}
    c[k]={g:$('nx-g').value,r:$('nx-r').value};st.custom=c;}
+  {const ps={...(st.perSide||{})};if(n.edit&&n.edit!==k)delete ps[n.edit];ps[k]=$('nx-ps').checked;st.perSide=ps;}
   S.ui.nx=null;
   if(n.to==='today'){if(!W.ex.some(e=>e.k===k)){W.ex.push({o:k,k,x:0,s:[]});if(W.session==='Rest')W.session='Custom';}commit();}
   else if(n.to!=='plan'){const l=sessList(n.to);if(!l.includes(k))st.sess={...st.sess,[n.to]:l.concat([k])};}
@@ -473,6 +482,7 @@ document.addEventListener('change',ev=>{const t=ev.target;
  else if(t.id==='wt'&&S.ui.edit){const n=parseFloat(t.value);if(!isNaN(n)&&n>=0)S.ui.edit.w=+n.toFixed(2);}
  else if(t.dataset.pair!==undefined){const e=W.ex[+t.dataset.pair];const old=e.p;e.p=t.value||undefined;const oo=W.ex.find(x=>x.k===old&&x.p===e.k);if(oo)delete oo.p;const o=W.ex.find(x=>x.k===e.p);if(o){o.m='U';o.p=e.k;}commit();}
  else if(t.id==='restoreFile'&&t.files&&t.files[0]){restoreFrom(t.files[0]);t.value='';}
+ else if(t.id==='psadd'&&t.value){S.settings.perSide={...(S.settings.perSide||{}),[t.value]:true};commitSettings();toast(title(t.value)+': weight is per side.');}
  else if(t.id==='addex'&&t.value==='__new'){S.ui.nx={to:'today'};render();}
  else if(t.id==='notes'){W.notes=t.value;commit();}
  else if(t.id==='from'){S.ui.from=t.value||'2000-01-01';render();}
