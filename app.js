@@ -34,7 +34,9 @@ const MISS=['Sick','Work','Travel','Other'];
 const TAGS=['Slept badly','Sore','Pain','Felt strong','Short on time'];
 const ICON={today:'M6 4v16M18 4v16M3 8h6M15 8h6M3 16h6M15 16h6M9 12h6',history:'M4 19V5M4 19h16M8 15l4-4 3 3 5-6',plan:'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5',export:'M12 4v11M7 10l5 5 5-5M5 20h14'};
 const LS='wlog.v1';
+let drag=null; // reorder drag in progress
 // ---------- helpers
+const clone=x=>x===undefined?undefined:JSON.parse(JSON.stringify(x));
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ymd=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -64,9 +66,9 @@ const csvq=t=>{t=String(t??'');return /[",\n]/.test(t)?'"'+t.replace(/"/g,'""')+
 
 // ---------- state
 const DEF={inc:{},split:'ul',days:[true,true,false,true,true,false,false],cardio:[false,false,false,false,false,false,false],lastLoc:'AF VIIO',bw:[{d:'2026-07-14',kg:72}],sess:{},lastExport:'',xsync:{on:false}};
-let S={settings:JSON.parse(JSON.stringify(DEF)),workouts:{},pending:{},tab:'today',date:ymd(new Date()),ui:{},db:null,col:null,mode:'local',loaded:false,online:navigator.onLine};
-try{const raw=localStorage.getItem(LS);if(raw){const o=JSON.parse(raw);if(o.settings)S.settings={...DEF,...o.settings};if(o.workouts)S.workouts=o.workouts;if(o.pending)S.pending=o.pending;}}catch(e){}
-const persistLocal=()=>{try{localStorage.setItem(LS,JSON.stringify({settings:S.settings,workouts:S.workouts,pending:S.pending}));}catch(e){}};
+let S={settings:JSON.parse(JSON.stringify(DEF)),workouts:{},pending:{},srv:{},fresh:false,behind:false,act:Date.now(),tab:'today',date:ymd(new Date()),day:ymd(new Date()),ui:{},db:null,col:null,mode:'local',loaded:false,online:navigator.onLine};
+try{const raw=localStorage.getItem(LS);if(raw){const o=JSON.parse(raw);if(o.settings)S.settings={...DEF,...o.settings};if(o.workouts)S.workouts=o.workouts;if(o.pending)S.pending=o.pending;if(o.srv)S.srv=o.srv;else if(o.settings&&!S.pending.settings)S.srv.settings=o.settings;}}catch(e){}
+const persistLocal=()=>{try{localStorage.setItem(LS,JSON.stringify({settings:S.settings,workouts:S.workouts,pending:S.pending,srv:S.srv}));}catch(e){}};
 
 // ---------- plan & history
 const sessList=n=>S.settings.sess[n]||SESS[n]||[];
@@ -103,37 +105,114 @@ function draft(d){ // working copy for date (not saved until changed)
  const w=workoutFor(d);if(w)return JSON.parse(JSON.stringify(w));
  const sess=plannedSession(d);
  return {date:d,session:sess,loc:S.settings.lastLoc||'',deload:false,notes:'',tags:[],ex:NOLIFT.includes(sess)?[]:newEx(sess,d),cardio:[]};}
-let W=draft(S.date);
-function setSession(name){const has=(W.ex||[]).some(e=>(e.s||[]).some(Boolean));if(has&&!S.ui.confirmSess){S.ui.confirmSess=name;render();return;}S.ui.confirmSess=null;W.session=name;if(name!=='Missed')delete W.missed;else W.cardio=[];W.ex=NOLIFT.includes(name)?[]:newEx(name,W.date);commit();}
+// W is the copy on screen; W0 is what it looked like when loaded, so commit() can tell your edits from changes synced in meanwhile
+let W,W0;function load(){W=draft(S.date);W0=clone(W);}
+load();
+// what switching to another session would delete, in words ('' when nothing logged would go)
+const plural=(n,w)=>n+' '+w+(n===1?'':'s');
+const nLogged=e=>(e.s||[]).filter(Boolean).length;
+function sessLoss(name){const ex=W.ex||[],n=ex.reduce((a,e)=>a+nLogged(e),0),rm=ex.filter(e=>e.rm).length,c=name==='Missed'?(W.cardio||[]).length:0;
+ return [n&&plural(n,'logged set'),rm&&plural(rm,'remark'),c&&plural(c,'cardio entry').replace('entrys','entries')].filter(Boolean).join(' and ');}
+function setSession(name){if(sessLoss(name)&&S.ui.confirmSess!==name){S.ui.confirmSess=name;render();return;}S.ui.confirmSess=null;W.session=name;if(name!=='Missed')delete W.missed;else W.cardio=[];W.ex=NOLIFT.includes(name)?[]:newEx(name,W.date);commit();}
 
 // ---------- saving & sync
-let flushing=false,retryT=null;
+// Nothing is uploaded blind: every save first reads the account's current copy and merges into it, using S.srv
+// (the account's copy as this phone last knew it) to tell this phone's edits from edits made elsewhere.
+const isObj=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
+const canon=x=>JSON.stringify(x===undefined?null:x,(k,v)=>isObj(v)?Object.fromEntries(Object.keys(v).sort().map(q=>[q,v[q]])):v);
+const same=(a,b)=>canon(a)===canon(b);
+const pick=(b,l,r,mine)=>same(l,b)?r:same(r,b)?l:l===undefined?r:r===undefined?l:mine?l:r; // both changed: an edit beats a delete, then the newer copy wins
+function joinText(b,l,r,mine){if(same(l,b)||same(r,b)||!l||!r)return pick(b,l,r,mine);return l.includes(r)?l:r.includes(l)?r:r+'\n'+l;}
+function mergeBag(b,l,r){ // lists without ids (cardio, tags): keep what either side added, drop what either side removed
+ const cnt=a=>{const m={};(a||[]).forEach(x=>{const c=canon(x);m[c]=(m[c]||0)+1;});return m;},B=cnt(b),L=cnt(l),R=cnt(r),out=[],seen={};
+ for(const x of [...(r||[]),...(l||[])]){const c=canon(x);if(seen[c])continue;seen[c]=1;const bn=B[c]||0,ln=L[c]||0,rn=R[c]||0;for(let n=ln===bn?rn:rn===bn?ln:Math.max(ln,rn);n>0;n--)out.push(x);}
+ return out;}
+function mergeEx(b,l,r,mine){ // exercises, matched on their planned slot (o)
+ const index=a=>{const m=new Map(),n={};(a||[]).forEach(e=>{n[e.o]=(n[e.o]||0)+1;m.set(e.o+'#'+n[e.o],e);});return m;},B=index(b),L=index(l),R=index(r),out=new Map(),extra=[];
+ const moved=!same([...L.keys()],[...B.keys()]);
+ for(const id of new Set(moved?[...L.keys(),...R.keys()]:[...R.keys(),...L.keys()])){const be=B.get(id),le=L.get(id),re=R.get(id);
+  if(!le||!re||same(le,be)||same(re,be)){const e=pick(be,le,re,mine);if(e)out.set(id,e);continue;}
+  if(le.k!==re.k){ // swapped on one side: never move sets from one exercise to another, keep both if both have sets
+   const a=mine?le:re,c=mine?re:le,keep=nLogged(a)||!nLogged(c)?a:c,other=keep===a?c:a;out.set(id,keep);if(nLogged(other))extra.push({...other,o:other.k});continue;}
+  const bs=be&&be.k===le.k?be:undefined,e={};
+  for(const f of new Set([...Object.keys(re),...Object.keys(le)])){if(f==='s')continue;const v=(f==='rm'?joinText:pick)(bs&&bs[f],le[f],re[f],mine);if(v!==undefined)e[f]=v;}
+  const g=(x,i)=>(x&&x.s&&x.s[i])||null;e.s=[];for(let i=0;i<Math.max((le.s||[]).length,(re.s||[]).length);i++){const bv=g(bs,i),lv=g(le,i),rv=g(re,i);e.s.push(same(lv,bv)?rv:same(rv,bv)?lv:!lv?rv:!rv?lv:mine?lv:rv);}
+  while(e.s.length&&!e.s[e.s.length-1])e.s.pop();
+  out.set(id,e);}
+ return [...out.values(),...extra];}
+function mergeWorkout(b,l,r){
+ if(!l||!r||same(l,r))return l||r;if(b&&same(l,b))return r;if(b&&same(r,b))return l;
+ const mine=(+l.t||0)>=(+r.t||0)||!r.t,B=b||{},o={};
+ for(const f of new Set([...Object.keys(r),...Object.keys(l)])){if(['ex','cardio','tags','t'].includes(f))continue;const v=(f==='notes'?joinText:pick)(B[f],l[f],r[f],mine);if(v!==undefined)o[f]=v;}
+ o.ex=mergeEx(B.ex,l.ex,r.ex,mine);o.cardio=mergeBag(B.cardio,l.cardio,r.cardio);o.tags=mergeBag(B.tags,l.tags,r.tags);o.t=Math.max(+l.t||0,+r.t||0);
+ if(NOLIFT.includes(o.session)&&o.ex.some(nLogged))o.session=[l.session,r.session].find(x=>!NOLIFT.includes(x))||'Custom';
+ if(o.session==='Missed'&&o.cardio.length)o.session='Cardio';
+ if(o.session!=='Missed')delete o.missed;
+ return o;}
+function mergeObj(b,l,r,mine){const o={};for(const f of new Set([...Object.keys(r),...Object.keys(l)])){const bv=isObj(b)?b[f]:undefined,v=isObj(l[f])&&isObj(r[f])?mergeObj(bv,l[f],r[f],mine):pick(bv,l[f],r[f],mine);if(v!==undefined)o[f]=v;}return o;}
+function mergeSettings(b,l,r){ // no known account copy: start from the defaults and let the account win any clash
+ const known=!!b;b={...DEF,...(b||{})};r={...DEF,...r};const mine=known&&((+l.t||0)>=(+r.t||0)||!r.t),byDay=a=>Object.fromEntries((a||[]).map(x=>[x.d,x]));
+ const o=mergeObj({...b,bw:byDay(b.bw)},{...l,bw:byDay(l.bw)},{...r,bw:byDay(r.bw)},mine);o.bw=Object.values(o.bw).sort((x,y)=>x.d<y.d?-1:1);o.t=Math.max(+l.t||0,+r.t||0);return o;}
+// take in the account's copy of one document; a document with unsent edits is merged, any other is replaced
+function absorb(id,remote){
+ if(id==='settings'){const was=S.settings;S.settings=S.pending[id]?mergeSettings(S.srv[id],was,remote):{...DEF,...clone(remote)};S.srv[id]=clone(remote);if(!same(was,S.settings))S.behind=true;}
+ else if(id.startsWith('w-')){const was=S.workouts[id];S.workouts[id]=S.pending[id]?mergeWorkout(S.srv[id],was,remote):clone(remote);if(S.pending[id])S.srv[id]=clone(remote);if(!same(was,S.workouts[id]))S.behind=true;}
+ else if(id==='sync'&&!same(S.syncStatus,remote)){S.syncStatus=clone(remote);S.behind=true;}}
+
+let syncing=false,again=false,retryT=null;
 function commitSettings(){S.settings.t=Date.now();S.pending['settings']=1;persistLocal();flush();render();}
-function commit(){W.t=Date.now();S.workouts[wid(W.date)]=JSON.parse(JSON.stringify(W));S.pending[wid(W.date)]=1;persistLocal();flush();render();}
+function commit(){const id=wid(W.date),cur=S.workouts[id];W.t=Date.now();
+ if(ON_CLAUDE&&!S.pending[id])S.srv[id]=clone(cur||W0);
+ S.workouts[id]=clone(cur?mergeWorkout(W0,W,cur):W);W=clone(S.workouts[id]);W0=clone(W);S.pending[id]=1;persistLocal();flush();render();}
 const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,r)=>setTimeout(()=>r({code:'timeout'}),ms))]);
+const cached=s=>!!(s.metadata&&s.metadata.fromCache); // a saved copy, not the account's answer
+async function pull(){
+ const snap=await withTimeout(S.col.get(),12000);if(cached(snap))return;
+ for(const d of snap.docs)absorb(d.id,clone(d.data()));
+ S.fresh=true;}
+async function push(id){
+ const local=()=>id==='settings'?S.settings:S.workouts[id];
+ if(!local()){delete S.pending[id];delete S.srv[id];return;}
+ const ref=S.col.doc(id),snap=await withTimeout(ref.get(),12000);if(cached(snap))throw {code:'unavailable'};
+ if(snap.exists)absorb(id,clone(snap.data()));
+ const str=JSON.stringify(local()),sent=JSON.parse(str);
+ if(!snap.exists||!same(sent,snap.data()))await withTimeout(ref.set(sent),15000);
+ if(JSON.stringify(local())===str)delete S.pending[id];
+ if(S.pending[id]||id==='settings')S.srv[id]=JSON.parse(str);else delete S.srv[id];}
 async function flush(){
- if(flushing||!S.col)return syncBadge();
+ if(!S.col)return syncBadge();
+ if(syncing){again=true;return;}
  if(!navigator.onLine){S.online=false;return syncBadge();}
- flushing=true;syncBadge();
+ syncing=true;again=false;syncBadge();
  try{
-  for(const id of Object.keys(S.pending)){
-   const body=id==='settings'?S.settings:S.workouts[id];
-   if(!body){delete S.pending[id];continue;}
-   const snapStr=JSON.stringify(body);
-   try{await withTimeout(S.col.doc(id).set(JSON.parse(snapStr)),15000);
-    const now=id==='settings'?S.settings:S.workouts[id];if(JSON.stringify(now)===snapStr)delete S.pending[id];S.online=true;}
-   catch(e){S.online=false;if(e&&(e.code==='quota_exceeded'||e.code==='invalid_argument')){toast('Could not save to your account ('+e.code+'). It is kept on this phone.');}break;}
-  }
- }finally{flushing=false;persistLocal();syncBadge();
-  if(Object.keys(S.pending).length){clearTimeout(retryT);retryT=setTimeout(flush,20000);}}
+  if(!S.fresh)await pull();
+  for(const id of Object.keys(S.pending))await push(id);
+  S.online=true;
+ }catch(e){S.online=false;if(e&&(e.code==='quota_exceeded'||e.code==='invalid_argument'))toast('Could not save to your account ('+e.code+'). It is kept on this phone.');}
+ finally{syncing=false;persistLocal();if(S.behind&&!busy())render();else syncBadge();
+  clearTimeout(retryT);if(again)flush();else if(Object.keys(S.pending).length||!S.fresh)retryT=setTimeout(flush,20000);}
 }
-addEventListener('online',()=>{S.online=true;flush();});
+const typing=()=>{const a=document.activeElement;return !!a&&(a.tagName==='TEXTAREA'||a.tagName==='SELECT'||(a.tagName==='INPUT'&&a.type!=='checkbox'));};
+const busy=()=>!!(S.ui.edit||S.ui.ask||S.ui.confirmSess||S.ui.nx||S.ui.reorder||S.ui.rm!=null||drag||typing());
+// ---------- day rollover: left open from an earlier day and untouched for 2 hours, the app moves to today.
+// The 2 hours keep a workout that runs past midnight on the day it started.
+const IDLE=2*3600e3;let swallow=0;
+function rollDay(){const t=ymd(new Date());if(t===S.day||Date.now()-S.act<IDLE)return false;
+ if(typing())document.activeElement.blur(); // saves what was typed, on the day it was typed
+ S.day=t;if(S.date===t)return false;S.act=Date.now();S.tab='today';setDate(t);toast('New day: now showing '+dlong(t)+'.');return true;}
+const touched=()=>{if(rollDay())swallow=Date.now()+600; // that tap was aimed at the old day
+ S.act=Date.now();};
+addEventListener('pointerdown',touched,true);addEventListener('keydown',touched,true);
+setInterval(rollDay,60000);
+const reopened=()=>{if(document.hidden)return;rollDay();S.fresh=false;flush();};
+addEventListener('online',()=>{S.online=true;S.fresh=false;flush();});
 addEventListener('offline',()=>{S.online=false;syncBadge();});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)flush();});
+document.addEventListener('visibilitychange',reopened);
+addEventListener('pageshow',e=>{if(e.persisted)reopened();});
 function syncBadge(){const el=$('sync');if(!el)return;const n=Object.keys(S.pending).length;let t,c='';
  if(S.mode==='local'){t=S.loaded?(ON_CLAUDE?'This phone only':'Saved on this phone'):'Loading…';c=ON_CLAUDE?'warn':'ok';}
  else if(n&&(!navigator.onLine||!S.online)){t='Offline · '+n+' to sync';c='warn';}
- else if(n){t='Syncing…';}else{t='Synced';c='ok';}
+ else if(n){t='Syncing…';}else if(!S.fresh){t=S.online&&navigator.onLine?'Checking…':'Offline';c=S.online&&navigator.onLine?'':'warn';}else{t='Synced';c='ok';}
  el.textContent=t;el.className='sync '+c;}
 
 async function connect(){
@@ -141,27 +220,21 @@ async function connect(){
  if(ON_CLAUDE){try{db=await window.claude.use('db');user=await window.claude.use('user');uid=user?await user.id():null;}catch(e){}}
  if(!db||!uid){S.mode='local';S.loaded=true;syncBadge();return;}
  S.db=db;S.col=db.collection('data/users/'+uid);S.mode='cloud';
- try{const snap=await withTimeout(S.col.get(),12000);
-  for(const d of snap.docs){if(S.pending[d.id])continue;const v=JSON.parse(JSON.stringify(d.data()));
-   if(d.id==='settings')S.settings={...DEF,...v};else if(d.id.startsWith('w-'))S.workouts[d.id]=v;else if(d.id==='sync')S.syncStatus=v;}
-  S.online=true;
- }catch(e){S.online=false;}
- S.loaded=true;persistLocal();
- if(!S.ui.edit){W=draft(S.date);}render();flush();}
+ await flush();S.loaded=true;syncBadge();}
 
 // ---------- UI actions
 let toastT;function toast(m){const t=$('toast');t.textContent=m;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,2800);}
-function setDate(d){if(!d)return;S.date=d;S.ui={};W=draft(d);render();}
+function setDate(d){if(!d)return;S.date=d;S.ui={};load();render();}
 
 async function saveFile(name,data,type){
  if(ON_CLAUDE){try{const d=await window.claude.use('downloads');if(d){await d.save({filename:name,data});return;}}catch(e){toast('Download was cancelled or blocked.');return;}}
  try{const url=URL.createObjectURL(new Blob([data],{type}));const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);}catch(e){toast('Download failed. Use Copy rows instead.');}}
 async function restoreFrom(file){try{const o=JSON.parse(await file.text());if(o.app!=='workout-logger'||!o.workouts)throw 0;
  const n=Object.keys(o.workouts).length;S.workouts={...o.workouts,...S.workouts};if(o.settings)S.settings={...DEF,...o.settings};
- Object.keys(o.workouts).forEach(id=>S.pending[id]=1);S.pending.settings=1;persistLocal();flush();W=draft(S.date);render();toast('Restored '+n+' workouts from the backup.');}
+ Object.keys(o.workouts).forEach(id=>S.pending[id]=1);S.pending.settings=1;persistLocal();flush();load();render();toast('Restored '+n+' workouts from the backup.');}
  catch(e){toast('That file is not a workout logger backup.');}}
 // ---------- render
-function render(){renderTop();renderMain();renderTabs();syncBadge();}
+function render(){if(S.behind&&!busy()){S.behind=false;load();}renderTop();renderMain();renderTabs();syncBadge();}
 function renderTabs(){$('tabs').innerHTML=[['today','Today'],['history','History'],['plan','Plan'],['export','Export']].map(([id,l])=>`<button type="button" data-act="tab" data-v="${id}" ${S.tab===id?'aria-current="page"':''}>${svg(ICON[id])}${l}</button>`).join('');}
 function renderTop(){
  const titles={history:['Your progress','History and bests'],plan:['Change it any week','Split and schedule'],export:['For your Excel workbook','Export']};
@@ -174,11 +247,11 @@ function renderTop(){
  const opts=rot.concat(NOLIFT);
  const today=ymd(new Date());
  $('top').innerHTML=`
- <div class="row sp"><label class="row mut sm" style="gap:6px">${svg('M4 6h16v14H4zM4 10h16M8 3v5M16 3v5',16)}<span>${S.date===today?'Today · ':''}${LONG[wdOf(S.date)]}</span><input type="date" id="dt" value="${esc(S.date)}" aria-label="Workout date" style="border:0;background:transparent;font-size:14px;font-weight:600;color:var(--ink);width:8.6em"></label><button type="button" class="sync" id="sync" data-act="sync"></button></div>
+ <div class="row sp"><label class="row mut sm" style="gap:6px">${svg('M4 6h16v14H4zM4 10h16M8 3v5M16 3v5',16)}<span>${S.date===today?'Today · ':''}${LONG[wdOf(S.date)]}</span><input type="date" id="dt" value="${esc(S.date)}" aria-label="Workout date" style="border:0;background:transparent;font-size:14px;font-weight:600;color:var(--ink);width:8.6em"></label>${S.date===today?'':'<button type="button" class="link" data-act="today" style="min-height:32px">Go to today</button>'}<button type="button" class="sync" id="sync" data-act="sync"></button></div>
  <div class="row sp"><h1>${esc(sess==='Rest'?'Rest day':sess==='Missed'?'Missed day':sess)}</h1><span class="sm b" style="color:var(--acc)">${prog}</span></div>
  ${isLift?`<div class="bar"><b style="width:${total?done/total*100:0}%"></b></div>`:''}
  <div class="scroll" role="group" aria-label="Session">${opts.map(o=>`<button type="button" class="pill" data-act="sess" data-v="${esc(o)}" aria-pressed="${o===sess}">${esc(o)}</button>`).join('')}</div>
- ${S.ui.confirmSess?`<div class="card" style="margin:0"><span class="sm">Switch to ${esc(S.ui.confirmSess)}? Sets you've logged for ${esc(sess)} today will be cleared.</span><div class="row"><button type="button" class="btn" data-act="sessYes">Switch</button><button type="button" class="btn2" data-act="sessNo">Keep ${esc(sess)}</button></div></div>`:''}
+ ${S.ui.confirmSess?`<div class="card" style="margin:0"><span class="sm">Switch to ${esc(S.ui.confirmSess)}? This deletes ${sessLoss(S.ui.confirmSess)} from ${S.date===today?'today':dlong(S.date)}.</span><div class="row"><button type="button" class="btn" data-act="sessYes">Switch</button><button type="button" class="btn2" data-act="sessNo">Keep ${esc(sess)}</button></div></div>`:''}
  <div style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px">
   <label class="field">${svg('M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12zM12 11.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',18)}<input id="loc" type="text" value="${esc(W.loc)}" placeholder="Where are you training?" aria-label="Workout location"></label>
   <button type="button" class="sw" role="switch" aria-checked="${!!W.deload}" data-act="deload">Deload<i></i></button>
@@ -187,6 +260,7 @@ function renderTop(){
 function nSets(e){const t=target(e.k,W.date,W.deload);return Math.max(1,Math.min(6,t.sets.length+(e.x||0)));}
 function renderMain(){const m=$('main');m.innerHTML=S.tab==='today'?viewToday():S.tab==='history'?viewHistory():S.tab==='plan'?viewPlan():viewExport();}
 
+const askCard=where=>{const q=S.ui.ask;return q&&q.where===where?`<div class="card" role="alertdialog" aria-label="Confirm" style="margin:0;background:var(--accSoft)"><span class="sm">${esc(q.text)}</span><div class="row"><button type="button" class="btn" data-act="askYes">${q.yes}</button><button type="button" class="btn2" data-act="askNo">Keep</button></div></div>`:'';};
 function viewToday(){
  let h='';
  if(W.session==='Missed'){
@@ -218,6 +292,7 @@ function viewToday(){
   ${(()=>{const lr=lastRemark(k,W.date);return lr&&lr[1]!==e.rm?`<div class="xs" style="padding:0 4px"><span class="mut">Last remark, ${dfmt(lr[0])}:</span> ${esc(lr[1])}</div>`:'';})()}
   ${S.ui.rm===ei?`<div><label class="lab" for="rm-${ei}">Remark for ${esc(title(k))}</label><textarea id="rm-${ei}" data-rm="${ei}" rows="2" placeholder="e.g. seat on 4, left shoulder twinge">${esc(e.rm||'')}</textarea></div>`:e.rm?`<button type="button" class="alt" data-act="rm" data-e="${ei}" style="text-align:left"><span class="sm"><span class="mut">Remark:</span> ${esc(e.rm)}</span><span class="xs b" style="color:var(--acc)">Edit</span></button>`:''}
   <div class="row wrapx" style="justify-content:flex-end;gap:4px 12px"><span class="xs mut" style="flex:1 1 180px;padding-left:4px">${note}</span>${!e.rm&&S.ui.rm!==ei?`<button type="button" class="link" data-act="rm" data-e="${ei}">${svg('M4 20h4L19 9l-4-4L4 16v4z',16)}Remark</button>`:''}${uniOk(uniBase(k))?`<button type="button" class="link" data-act="uni" data-e="${ei}" aria-pressed="${isUni(k)}">${isUni(k)?'Two '+uniWord(k)+'s':'Single '+uniWord(k)}</button>`:''}<button type="button" class="link" data-act="meth" data-e="${ei}" aria-expanded="${S.ui.meth===ei}">${svg('M4 6h16M4 12h10M4 18h6',16)}Method</button>${alts.length?`<button type="button" class="link" data-act="swap" data-e="${ei}" aria-expanded="${S.ui.swap===ei}">${svg('M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7',16)}Swap</button>`:''}<button type="button" class="link" data-act="drop" data-e="${ei}" aria-label="Remove ${esc(title(k))} from today">${svg('M6 6l12 12M18 6L6 18',16)}</button></div>
+  ${askCard('ex'+ei)}
   ${S.ui.swap===ei?`<div style="display:flex;flex-direction:column;gap:6px"><span class="xs mut">Machine taken or another gym? Log a variation instead. It keeps its own history.</span>${alts.map(a=>{const hh=allHist(a);return `<button type="button" class="alt" data-act="swapTo" data-e="${ei}" data-v="${esc(a)}"><span><span class="b">${esc(title(a))}</span><br><span class="xs mut">${esc(parts(a).e)}${hh.length?' · last '+dfmt(hh[hh.length-1][0]):''}${a===e.o?' · original':''}</span></span><span class="xs b" style="color:var(--acc)">${a===e.o?'Switch back':'Use this'}</span></button>`;}).join('')}</div>`:''}
   ${S.ui.meth===ei?`<div style="display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:10px"><div class="row wrapx" style="gap:6px" role="group" aria-label="Method for ${esc(title(k))}">${Object.keys(METH).map(c=>`<button type="button" class="chip" data-act="setm" data-e="${ei}" data-v="${c}" aria-pressed="${mOf(e,t)===c}">${METH[c]}</button>`).join('')}</div>
   ${MDESC[mOf(e,t)]?`<span class="xs mut">${MDESC[mOf(e,t)]}. Applies to today; next time starts with the same method.</span>`:''}
@@ -229,7 +304,7 @@ function viewToday(){
  // cardio
  const cf=S.ui.cf||(S.ui.cf={type:'Treadmill',min:30,effort:5,zone:2,km:0,hr:0});
  h+=`<section class="card"><div class="row sp"><h2>${W.session==='Cardio'?'Cardio':'Cardio (optional)'}</h2><span class="xs mut">${W.session==='Cardio'?'Cardio day':'Add after lifting'}</span></div>
- ${(W.cardio||[]).map((c,i)=>`<div class="done-row"><span style="color:var(--ok)">${svg('M5 12l5 5L20 7',18)}</span><span>${esc(c.type)} · ${c.min} min · effort ${c.effort}/10 · zone ${c.zone}${c.km?' · '+c.km+' km':''}${c.hr?' · avg '+c.hr+' bpm':''}</span><button type="button" class="link" data-act="cdel" data-i="${i}">Remove</button></div>`).join('')}
+ ${(W.cardio||[]).map((c,i)=>`<div class="done-row"><span style="color:var(--ok)">${svg('M5 12l5 5L20 7',18)}</span><span>${esc(c.type)} · ${c.min} min · effort ${c.effort}/10 · zone ${c.zone}${c.km?' · '+c.km+' km':''}${c.hr?' · avg '+c.hr+' bpm':''}</span><button type="button" class="link" data-act="cdel" data-i="${i}">Remove</button></div>`).join('')}${askCard('cardio')}
  <div><span class="lab">Type</span><div class="row wrapx" role="group" aria-label="Cardio type" style="gap:6px">${CTYPES.map(t=>`<button type="button" class="chip" data-act="ctype" data-v="${t}" aria-pressed="${cf.type===t}">${t}</button>`).join('')}</div></div>
  <div class="two">${[['min','Duration',cf.min+' min',''],['effort','Effort',cf.effort+' / 10',EFFORT[cf.effort]],['km','Distance',cf.km?cf.km.toFixed(1)+' km':'–','Optional'],['hr','Avg heart rate',cf.hr?cf.hr+' bpm':'–','Optional, from a watch']].map(([f,l,v,hint])=>`<div><span class="lab">${l}</span><div class="step"><button type="button" data-act="c-" data-v="${f}" aria-label="Lower ${l}">−</button><span style="font-size:15px">${v}</span><button type="button" data-act="c+" data-v="${f}" aria-label="Raise ${l}">+</button></div><span class="xs mut">${hint||'&nbsp;'}</span></div>`).join('')}</div>
  <div><span class="lab">Heart rate zone</span><div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px" role="group" aria-label="Heart rate zone">${[1,2,3,4,5].map(z=>`<button type="button" class="chip" style="border-radius:10px;height:40px" data-act="zone" data-v="${z}" aria-pressed="${cf.zone===z}">Z${z}</button>`).join('')}</div><span class="xs mut">${ZONES[cf.zone-1]}</span></div>
@@ -335,13 +410,17 @@ function viewExport(){
  <section class="card"><h2>Backup</h2><p class="sm mut" style="margin:0">${ON_CLAUDE?'Your log syncs to your Claude account. A backup file is still handy':'Your log lives in this browser on this phone only. Download a backup every week or two'}, and restore it on a new phone or browser.</p><div class="two"><button type="button" class="btn" data-act="backup">Download backup</button><button type="button" class="btn2" data-act="restore">Restore backup</button></div><input type="file" id="restoreFile" accept="application/json,.json" hidden></section>`;}
 
 // ---------- events
-document.addEventListener('click',async ev=>{const b=ev.target.closest('[data-act]');if(!b)return;
- const wi=$('wt');if(wi&&S.ui.edit){const n=parseFloat(wi.value);if(!isNaN(n)&&n>=0)S.ui.edit.w=+n.toFixed(2);}const a=b.dataset.act,v=b.dataset.v,ei=+b.dataset.e,i=+b.dataset.i;
- const st=S.settings;
+document.addEventListener('click',async ev=>{if(Date.now()<swallow||rollDay())return;S.act=Date.now();const b=ev.target.closest('[data-act]');if(!b)return;
+ const wi=$('wt');if(wi&&S.ui.edit){const n=parseFloat(wi.value);if(!isNaN(n)&&n>=0)S.ui.edit.w=+n.toFixed(2);}let a=b.dataset.act,v=b.dataset.v,ei=+b.dataset.e,i=+b.dataset.i;
+ const st=S.settings,q=S.ui.ask,sure=a==='askYes'&&!!q;S.ui.ask=null;if(sure)({a,v,ei,i}=q);
+ // deleting logged work asks first; tapping the card's button runs the same action again with sure=true
+ const ask=(where,text,yes)=>{S.ui.ask={a,v,ei,i,where,text,yes};render();};
  switch(a){
  case 'tab':S.tab=v;S.ui.edit=null;S.ui.rm=null;S.ui.reorder=false;scrollTo(0,0);render();break;
  case 'sync':flush();toast(S.mode==='local'?(ON_CLAUDE?'Not connected to your account: saving on this phone only.':'Everything is saved on this phone. Download a backup from Export now and then.'):Object.keys(S.pending).length?'Trying to sync now.':'Everything is saved to your account.');break;
- case 'sess':if(v!==W.session)setSession(v);break;
+ case 'sess':S.ui.confirmSess=null;if(v!==W.session)setSession(v);else render();break;
+ case 'askNo':case 'askYes':render();break;
+ case 'today':setDate(ymd(new Date()));break;
  case 'sessYes':setSession(S.ui.confirmSess);break;
  case 'sessNo':S.ui.confirmSess=null;render();break;
  case 'deload':W.deload=!W.deload;S.ui.edit=null;commit();break;
@@ -374,21 +453,21 @@ document.addEventListener('click',async ev=>{const b=ev.target.closest('[data-ac
  case 'save':{const ed=S.ui.edit,e=W.ex[ed.ei];if(!e.m)e.m=mOf(e,target(e.k,W.date,W.deload));e.s[ed.i]=[ed.w,ed.r];for(let j=0;j<e.s.length;j++)if(e.s[j]===undefined)e.s[j]=null;S.ui.edit=null;if(W.loc&&st.lastLoc!==W.loc){st.lastLoc=W.loc;S.pending.settings=1;}commit();break;}
  case 'clear':{const ed=S.ui.edit;W.ex[ed.ei].s[ed.i]=null;S.ui.edit=null;commit();break;}
  case 'add':W.ex[ei].x=(W.ex[ei].x||0)+1;S.ui.edit=null;commit();break;
- case 'rem':{const e=W.ex[ei];const n=nSets(e);e.x=(e.x||0)-1;if(e.s.length>=n)e.s.length=n-1;S.ui.edit=null;commit();break;}
+ case 'rem':{const e=W.ex[ei];const n=nSets(e),gone=(e.s||[]).slice(n-1).filter(Boolean);if(gone.length&&!sure){ask('ex'+ei,'Delete '+(gone.length===1?'the logged set '+fw(e.k,gone[0][0])+' × '+gone[0][1]:plural(gone.length,'logged set'))+' from '+title(e.k)+'?','Delete');break;}e.x=(e.x||0)-1;if(e.s.length>=n)e.s.length=n-1;S.ui.edit=null;commit();break;}
  case 'swap':S.ui.swap=S.ui.swap===ei?null:ei;S.ui.meth=null;render();break;
  case 'rm':S.ui.rm=S.ui.rm===ei?null:ei;render();setTimeout(()=>{const t=$('rm-'+ei);if(t)t.focus();},0);break;
  case 'uni':{const e=W.ex[ei];if(e.s.some(Boolean)){toast('You have sets logged for this exercise today. Clear them first, then switch.');break;}
   const on=!isUni(e.k),b=uniBase(e.k);e.k=on?uniKey(b):b;e.x=0;S.ui.edit=null;S.ui.swap=null;
   if(e.o===b){st.uni={...(st.uni||{}),[b]:on};if(!on)delete st.uni[b];S.pending['settings']=1;st.t=Date.now();}
   commit();toast(on?'Single '+uniWord(b)+': log the weight and reps for one '+uniWord(b)+'. It stays single in future sessions until you switch back.':'Back to two '+uniWord(b)+'s.');break;}
- case 'swapTo':{const e=W.ex[ei];if(e.s.some(Boolean)&&e.k!==v){e.s=[];}e.k=v;e.x=0;S.ui.swap=null;S.ui.edit=null;commit();break;}
- case 'drop':W.ex.splice(ei,1);S.ui.edit=null;S.ui.rm=null;S.ui.swap=null;commit();break;
+ case 'swapTo':{const e=W.ex[ei];if(nLogged(e)&&e.k!==v&&!sure){ask('ex'+ei,'Swap '+title(e.k)+' for '+title(v)+'? This deletes '+plural(nLogged(e),'logged set')+' of '+title(e.k)+'.','Swap');break;}if(e.s.some(Boolean)&&e.k!==v){e.s=[];}e.k=v;e.x=0;S.ui.swap=null;S.ui.edit=null;commit();break;}
+ case 'drop':{const e=W.ex[ei],l=[nLogged(e)&&plural(nLogged(e),'logged set'),e.rm&&'its remark'].filter(Boolean).join(' and ');if(l&&!sure){ask('ex'+ei,'Remove '+title(e.k)+'? This deletes '+l+'.','Remove');break;}}W.ex.splice(ei,1);S.ui.edit=null;S.ui.rm=null;S.ui.swap=null;commit();break;
  case 'addex':{const k=$('addex').value;if(!k)break;if(k==='__new'){S.ui.nx={to:'today'};render();break;}W.ex.push({o:k,k,x:0,s:[]});if(W.session==='Rest')W.session='Custom';commit();break;}
  case 'ctype':S.ui.cf.type=v;render();break;
  case 'zone':S.ui.cf.zone=+v;render();break;
  case 'c-':case 'c+':{const cf=S.ui.cf,d=a==='c+'?1:-1;if(v==='min')cf.min=Math.max(5,cf.min+5*d);if(v==='effort')cf.effort=Math.min(10,Math.max(1,cf.effort+d));if(v==='km')cf.km=Math.max(0,+(cf.km+0.5*d).toFixed(1));if(v==='hr')cf.hr=d>0?(cf.hr?cf.hr+5:120):(cf.hr<=90?0:cf.hr-5);render();break;}
  case 'csave':W.cardio=(W.cardio||[]).concat([{...S.ui.cf}]);if(W.loc)st.lastLoc=W.loc;toast('Cardio saved: '+S.ui.cf.type+', '+S.ui.cf.min+' min.');commit();break;
- case 'cdel':W.cardio.splice(i,1);commit();break;
+ case 'cdel':if(!sure){ask('cardio','Delete '+W.cardio[i].type+', '+W.cardio[i].min+' min?','Delete');break;}W.cardio.splice(i,1);commit();break;
  case 'tag':{W.tags=W.tags||[];const j=W.tags.indexOf(v);if(j<0)W.tags.push(v);else W.tags.splice(j,1);commit();break;}
  case 'bw-':case 'bw+':{const bw=[...st.bw].sort((x,y)=>x.d<y.d?1:-1);S.ui.bw=+((S.ui.bw??(bw[0]?bw[0].kg:70))+(a==='bw+'?0.1:-0.1)).toFixed(1);render();break;}
  case 'bwsave':{const d=ymd(new Date());const kg=S.ui.bw??(st.bw.length?[...st.bw].sort((x,y)=>x.d<y.d?1:-1)[0].kg:70);st.bw=st.bw.filter(x=>x.d!==d).concat([{d,kg:+kg}]);S.ui.bw=null;toast('Bodyweight saved: '+(+kg).toFixed(1)+' kg.');commitSettings();break;}
@@ -406,7 +485,7 @@ document.addEventListener('click',async ev=>{const b=ev.target.closest('[data-ac
  case 'backup':saveFile('workout-backup-'+ymd(new Date())+'.json',JSON.stringify({app:'workout-logger',v:1,settings:S.settings,workouts:S.workouts}),'application/json');break;
  case 'restore':$('restoreFile').click();break;
  }});
-function refreshDraft(){if(!workoutFor(S.date)){W=draft(S.date);}render();}
+function refreshDraft(){if(!workoutFor(S.date))load();render();}
 document.addEventListener('change',ev=>{const t=ev.target;
  if(t.id==='dt')setDate(t.value);
  else if(t.id==='loc'){W.loc=t.value.trim();S.settings.lastLoc=W.loc;S.pending['settings']=1;commit();}
@@ -422,7 +501,6 @@ document.addEventListener('change',ev=>{const t=ev.target;
  else if(t.dataset.sess&&t.value){const r=t.dataset.sess;S.settings.sess={...S.settings.sess,[r]:sessList(r).concat([t.value])};commitSettings();}
 });
 // ---------- drag to reorder (touch + mouse)
-let drag=null;
 function moveToday(from,to){const [x]=W.ex.splice(from,1);W.ex.splice(to,0,x);commit();}
 function moveItem(r,from,to){const l=sessList(r).slice();const [x]=l.splice(from,1);l.splice(to,0,x);S.settings.sess={...S.settings.sess,[r]:l};commitSettings();}
 document.addEventListener('pointerdown',ev=>{const g=ev.target.closest('[data-grip]');if(!g)return;const row=g.closest('.exl'),list=g.closest('.dlist');ev.preventDefault();
@@ -437,5 +515,6 @@ document.addEventListener('keydown',ev=>{const g=ev.target.closest&&ev.target.cl
 render();connect();
 if(!ON_CLAUDE&&'serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 // used by the nightly Excel sync (sync/export.js): rows exactly as Export shows them
+window.wlogMerge={workout:mergeWorkout,settings:mergeSettings}; // for tests
 window.wlogExport=()=>({lift:liftData('2000-01-01'),cardio:cardioData('2000-01-01'),missed:missedData('2000-01-01'),sessions:Object.values(S.workouts).filter(w=>!w.imported).map(w=>[w.date,w.session])});
 }

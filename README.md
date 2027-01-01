@@ -64,7 +64,12 @@ The live app is currently hosted as a Claude artifact. That version is one self-
 `claude/history.js` (your Excel history, embedded so "last time" works straight away).
 On Claude it saves to your Claude account and syncs between phones; standalone it uses the browser only.
 
-To change the app: edit `app.js` (or `exercises.js`), run `python3 claude/build.py`, commit both,
+How saving works on Claude: each save first reads the account's current copy and merges into it, so a phone
+with old data can't overwrite newer data. The app also re-reads the account when it is reopened or back online.
+If the same set was edited in two places, the newer edit wins.
+
+To change the app: edit `app.js` (or `exercises.js`), run `python3 claude/build.py`, then
+`node tests/app.test.js` (needs Playwright with Chromium), commit both,
 and update the artifact with `claude/index.html`.
 
 Note: `claude/history.js` and `claude/index.html` contain your personal training history.
