@@ -6,7 +6,15 @@ const libKeys=()=>[...new Set([...BUILTIN,...Object.keys(custom())])];
 // Plate-loaded exercises (machines and barbells) Eric counted as 2 sides in his 2026 tracker: he logs the plates on one side
 const PERSIDE=['Squat|Hack|Machine','Calf Raise|Hack|Machine','Leg Press|Standard|Machine','Leg Press|Incline|Machine','Bench Press|Incline|Machine','Overhead Press|Seated|Machine','Row|Seated|Machine','Hip Thrust|Standard|Machine','Bench Press|Flat|Barbell','Bench Press|Incline|Barbell','Deadlift|Romanian|Barbell','Deadlift|Trap Bar|Barbell','Deadlift|Other|Barbell','Hip Thrust|Standard|Barbell','Overhead Press|Standing|Barbell','Row|Bent-Over|Barbell','Squat|Back|Barbell'];
 const perSide=k=>{const o=S.settings&&S.settings.perSide;return o&&k in o?!!o[k]:PERSIDE.includes(k);};
-const grp=k=>(custom()[k]&&custom()[k].g)||MUS[k]||'Other';
+// Single arm/leg: its own exercise key (Variation "Single-leg ..." or "Single-arm ..."), so it keeps its own history and
+// bests, and program targets (written for two legs/arms) never apply to it. Weight and reps are per leg/arm.
+const LEGS=['Quads','Hamstrings','Glutes','Calves'];
+const isUni=k=>/^Single-(leg|arm)\b/.test(parts(k).v||'');
+const uniBase=k=>{if(!isUni(k))return k;const p=parts(k),v=p.v.replace(/^Single-(leg|arm) ?/,'')||'Standard';return p.m+'|'+v+'|'+p.e;};
+const uniWord=k=>LEGS.includes(grp(uniBase(k)))?'leg':'arm';
+const uniKey=k=>{const p=parts(k);return p.m+'|Single-'+uniWord(k)+(p.v&&p.v!=='Standard'?' '+p.v:'')+'|'+p.e;};
+const uniOk=k=>['Machine','Cable'].includes(parts(k).e);
+const grp=k=>(custom()[k]&&custom()[k].g)||MUS[k]||(isUni(k)&&MUS[uniBase(k)])||(isUni(k)&&custom()[uniBase(k)]&&custom()[uniBase(k)].g)||'Other';
 const ON_CLAUDE=!!(window.claude&&window.claude.use);
 // ---------- constants
 const WD=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
@@ -36,13 +44,13 @@ const dfmt=s=>{const d=parseD(s);return d.getDate()+' '+MON[d.getMonth()];};
 const dlong=s=>WD[wdOf(s)]+' '+dfmt(s);
 const parts=k=>{const [m,v,e]=k.split('|');return {m,v,e};};
 const title=k=>{const p=parts(k);return (p.v==='Standard'||!p.v?'':p.v+' ')+p.m;};
-const range=k=>{const c=custom()[k];if(c&&c.r)return c.r.split('-').map(Number);const m=parts(k).m;if(m==='Split Squat')return[8,12];if(m==='Calf Raise')return[15,25];if(m==='Abs'||m==='Bicep Curl')return[8,12];if(['Lateral Raise','Chest Fly','Tricep Extension','Leg Extension','Leg Curl'].includes(m))return[10,15];return[6,10];};
+const range=k=>{if(isUni(k))k=uniBase(k);const c=custom()[k];if(c&&c.r)return c.r.split('-').map(Number);const m=parts(k).m;if(m==='Split Squat')return[8,12];if(m==='Calf Raise')return[15,25];if(m==='Abs'||m==='Bicep Curl')return[8,12];if(['Lateral Raise','Chest Fly','Tricep Extension','Leg Extension','Leg Curl'].includes(m))return[10,15];return[6,10];};
 const defInc=k=>{const e=parts(k).e;return(e==='Cable'||e==='Machine')?5:2.5;};
 // Program (settings.prog = {from, sess:{<session>:{<exercise>:{s:[[start kg,lo,hi],...], p:<superset partner>}}}}): sets, rep ranges and starting weights per session
 const progOf=(k,sess,d)=>{const p=S.settings.prog;return(p&&p.sess&&p.sess[sess]&&(!d||d>=p.from)&&p.sess[sess][k])||null;};
 const progReps=pr=>{const g=[];pr.s.forEach(([w,lo,hi])=>{const t=lo+'–'+hi,l=g[g.length-1];if(l&&l.t===t)l.n++;else g.push({n:1,t});});return g.map(x=>x.n+' × '+x.t).join(', then ');};
 const progStart=(k,pr)=>[...new Set(pr.s.map(x=>fw(k,x[0])))].join(' then ');
-const newEx=(sess,d)=>sessList(sess).map(k=>{const pr=progOf(k,sess,d);return {o:k,k,x:0,s:[],...(pr&&pr.p?{m:'U',p:pr.p}:{})};});
+const newEx=(sess,d)=>sessList(sess).map(o=>{const k=S.settings.uni&&S.settings.uni[o]&&uniOk(o)?uniKey(o):o,pr=progOf(k,sess,d);return {o,k,x:0,s:[],...(pr&&pr.p?{m:'U',p:pr.p}:{})};});
 const inc=k=>(S.settings.inc&&S.settings.inc[k])||defInc(k);
 const METH={S:'Straight',D:'Dropset',U:'Superset',R:'Rest-pause',M:'Myo-reps',P:'Pyramid'};
 const MDESC={S:'',D:'Drop the weight each set, no rest',U:'Paired with another exercise, back to back',R:'Short rests inside a set to squeeze out more reps',M:'One activation set, then short mini-sets',P:'Weight goes up or down each set'};
@@ -80,6 +88,8 @@ function target(k,d,deload,n0,sess=W.session){
    if(!deload)return {start:true,last,sets:base.map(x=>({w:x[0],r:x[1]}))};
    return {dl:true,last,start:!mine.length,sets:base.slice(0,Math.max(2,base.length-1)).map((x,i)=>({w:Math.max(0,Math.floor(x[0]*0.9/st)*st),r:Math.max(at(i)[1],Math.min(x[1],at(i)[2]))}))};}
   const last=mine[mine.length-1];return {last,up:last[2].length>=pr.s.length&&last[2].every((x,i)=>x[1]>=at(i)[2]),sets:last[2].map(x=>({w:+x[0],r:+x[1]})).concat(pr.s.slice(last[2].length).map(x=>({w:+last[2][last[2].length-1][0],r:x[1]})))};}
+ if(!h.length&&isUni(k)){const bh=hist(uniBase(k),d).filter(x=>!x[3]);if(bh.length){const bl=bh[bh.length-1][2],top=Math.max(...bl.map(x=>+x[0])),st=inc(k),bp=progOf(uniBase(k),sess,d),ns=bp?bp.s.length:bl.length;
+  return {none:true,uniStart:true,last:null,sets:Array.from({length:ns},()=>({w:Math.max(0,Math.floor(top*0.45/st)*st),r:lo}))};}}
  if(!h.length)return {none:true,sets:Array.from({length:n0||3},()=>({w:0,r:lo})),last:null};
  const last=h[h.length-1],sets=last[2];
  if(deload){const n=Math.max(2,sets.length-1),st=inc(k);return {dl:true,last,sets:sets.slice(0,n).map(s=>({w:Math.max(0,Math.floor(s[0]*0.9/st)*st),r:Math.max(lo,Math.min(s[1],hi))}))};}
@@ -191,18 +201,18 @@ function viewToday(){
   const tg=t.sets.slice(0,n);while(tg.length<n)tg.push({...tg[tg.length-1]});
   const ls=t.last?t.last[2]:[];
   const tag=t.start&&!t.dl?'<span class="tag t-rep">Plan start</span>':t.none?'<span class="tag t-rep">New</span>':t.dl?'<span class="tag t-dl">Deload</span>':t.up?'<span class="tag t-up">Try more weight</span>':'<span class="tag t-rep">Try more reps</span>';
-  const note=t.start?(t.dl?'About 10% lighter than your plan\'s starting weight.':'Your plan\'s starting weight. Work up through the rep range before adding weight.'):t.none?'No history yet: log what you do and targets start next time.':t.dl?'Lighter than '+dfmt(t.last[0])+'.':t.up?'Suggestion: you hit '+(pr?'the top of the range':hi+' reps')+' on every set on '+dfmt(t.last[0])+'. Try about +'+inc(k)+' kg if you feel good.':'Suggestion: last time was '+dfmt(t.last[0])+'. Aim for one more rep per set.';
+  const note=t.start?(t.dl?'About 10% lighter than your plan\'s starting weight.':'Your plan\'s starting weight. Work up through the rep range before adding weight.'):t.uniStart?'First single-'+uniWord(k)+' session: about 45% of your two-'+uniWord(k)+' top weight. Start with your weaker '+uniWord(k)+', then match the reps on the other.':t.none?'No history yet: log what you do and targets start next time.':t.dl?'Lighter than '+dfmt(t.last[0])+'.':t.up?'Suggestion: you hit '+(pr?'the top of the range':hi+' reps')+' on every set on '+dfmt(t.last[0])+'. Try about +'+inc(k)+' kg if you feel good.':'Suggestion: last time was '+dfmt(t.last[0])+'. Aim for one more rep per set.';
   let rows='';
   for(let i=0;i<n;i++){const lg=e.s[i],ed=S.ui.edit&&S.ui.edit.ei===ei&&S.ui.edit.i===i?S.ui.edit:null;const l=ls[i];
    rows+=`<div class="set ${ed?'open':lg?'done':''}"><button type="button" class="grid4" data-act="set" data-e="${ei}" data-i="${i}" aria-expanded="${!!ed}"><span class="b mut">${i+1}</span><span class="mut">${l?fw(k,l[0])+' × '+l[1]:'–'}</span><span class="today">${lg?fw(k,lg[0])+' × '+lg[1]:fw(k,tg[i].w)+' × '+tg[i].r}</span><span>${lg?'<span style="color:var(--ok)">'+svg('M5 12l5 5L20 7',20)+'</span>':''}</span></button>
-   ${ed?`<div class="ed"><div class="two"><div><label class="lab" for="wt">Weight (kg${parts(k).e==='Bodyweight'?' added':perSide(k)?' per side':''})</label><div class="step"><button type="button" data-act="w-" aria-label="Less weight">−</button><input id="wt" type="number" inputmode="decimal" step="any" min="0" value="${+ed.w}" style="width:4.2em;border:0;background:transparent;text-align:center;font-size:17px;font-weight:700"><button type="button" data-act="w+" aria-label="More weight">+</button></div></div><div><span class="lab">Reps</span><div class="step"><button type="button" data-act="r-" aria-label="Fewer reps">−</button><span>${ed.r}</span><button type="button" data-act="r+" aria-label="More reps">+</button></div></div></div>
+   ${ed?`<div class="ed"><div class="two"><div><label class="lab" for="wt">Weight (kg${parts(k).e==='Bodyweight'?' added':isUni(k)?' per '+uniWord(k):perSide(k)?' per side':''})</label><div class="step"><button type="button" data-act="w-" aria-label="Less weight">−</button><input id="wt" type="number" inputmode="decimal" step="any" min="0" value="${+ed.w}" style="width:4.2em;border:0;background:transparent;text-align:center;font-size:17px;font-weight:700"><button type="button" data-act="w+" aria-label="More weight">+</button></div></div><div><span class="lab">Reps</span><div class="step"><button type="button" data-act="r-" aria-label="Fewer reps">−</button><span>${ed.r}</span><button type="button" data-act="r+" aria-label="More reps">+</button></div></div></div>
    <div class="row wrapx" style="gap:6px" role="group" aria-label="Weight step for ${esc(title(k))}"><span class="xs mut">+/− step:</span>${STEPS.map(x=>`<button type="button" class="chip" style="height:32px;padding:0 10px" data-act="step" data-v="${x}" aria-pressed="${inc(k)===x}">${x} kg</button>`).join('')}</div>
    <div class="row"><button type="button" class="btn" style="flex:1" data-act="save">Save set</button>${lg?'<button type="button" class="btn2" data-act="clear">Clear</button>':''}</div></div>`:''}</div>`;}
   const alts=(ALT[e.o]||[]).filter(a=>a!==k);if(k!==e.o)alts.unshift(e.o);
-  h+=`<section class="card"><div class="row sp" style="align-items:flex-start"><div><h2>${esc(title(k))}</h2><div class="xs mut">${esc(parts(k).e)} · ${pr?progReps(pr):lo+'–'+hi} reps${perSide(k)?' · <b>per side</b>':''}${mOf(e,t)!=='S'?' · <b style="color:var(--acc)">'+METH[mOf(e,t)].toLowerCase()+'</b>'+(mOf(e,t)==='U'&&e.p?' with '+esc(title(e.p)):''):''}</div>${k!==e.o?`<div class="xs b" style="color:var(--up)">Swapped today for ${esc(title(e.o))} (${esc(parts(e.o).e.toLowerCase())})</div>`:''}</div>${tag}</div>
+  h+=`<section class="card"><div class="row sp" style="align-items:flex-start"><div><h2>${esc(title(k))}</h2><div class="xs mut">${esc(parts(k).e)} · ${pr?progReps(pr):lo+'–'+hi} reps${isUni(k)?' per '+uniWord(k):''}${perSide(k)?' · <b>per side</b>':''}${mOf(e,t)!=='S'?' · <b style="color:var(--acc)">'+METH[mOf(e,t)].toLowerCase()+'</b>'+(mOf(e,t)==='U'&&e.p?' with '+esc(title(e.p)):''):''}</div>${k!==e.o&&uniBase(k)!==e.o?`<div class="xs b" style="color:var(--up)">Swapped today for ${esc(title(e.o))} (${esc(parts(e.o).e.toLowerCase())})</div>`:''}</div>${tag}</div>
   <div class="grid4 hd"><span>Set</span><span>Last time</span><span>Today</span><span></span></div>${rows}
   <div class="two"><button type="button" class="ghost" data-act="add" data-e="${ei}" ${n>=6?'disabled':''}>+ Add set</button><button type="button" class="ghost" data-act="rem" data-e="${ei}" ${n<=1?'disabled':''}>− Remove set</button></div>
-  <div class="row"><span class="xs mut" style="flex:1;padding-left:4px">${note}</span><button type="button" class="link" data-act="meth" data-e="${ei}" aria-expanded="${S.ui.meth===ei}">${svg('M4 6h16M4 12h10M4 18h6',16)}Method</button>${alts.length?`<button type="button" class="link" data-act="swap" data-e="${ei}" aria-expanded="${S.ui.swap===ei}">${svg('M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7',16)}Swap</button>`:''}<button type="button" class="link" data-act="drop" data-e="${ei}" aria-label="Remove ${esc(title(k))} from today">${svg('M6 6l12 12M18 6L6 18',16)}</button></div>
+  <div class="row wrapx" style="justify-content:flex-end;gap:4px 12px"><span class="xs mut" style="flex:1 1 180px;padding-left:4px">${note}</span>${uniOk(uniBase(k))?`<button type="button" class="link" data-act="uni" data-e="${ei}" aria-pressed="${isUni(k)}">${isUni(k)?'Two '+uniWord(k)+'s':'Single '+uniWord(k)}</button>`:''}<button type="button" class="link" data-act="meth" data-e="${ei}" aria-expanded="${S.ui.meth===ei}">${svg('M4 6h16M4 12h10M4 18h6',16)}Method</button>${alts.length?`<button type="button" class="link" data-act="swap" data-e="${ei}" aria-expanded="${S.ui.swap===ei}">${svg('M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7',16)}Swap</button>`:''}<button type="button" class="link" data-act="drop" data-e="${ei}" aria-label="Remove ${esc(title(k))} from today">${svg('M6 6l12 12M18 6L6 18',16)}</button></div>
   ${S.ui.swap===ei?`<div style="display:flex;flex-direction:column;gap:6px"><span class="xs mut">Machine taken or another gym? Log a variation instead. It keeps its own history.</span>${alts.map(a=>{const hh=allHist(a);return `<button type="button" class="alt" data-act="swapTo" data-e="${ei}" data-v="${esc(a)}"><span><span class="b">${esc(title(a))}</span><br><span class="xs mut">${esc(parts(a).e)}${hh.length?' · last '+dfmt(hh[hh.length-1][0]):''}${a===e.o?' · original':''}</span></span><span class="xs b" style="color:var(--acc)">${a===e.o?'Switch back':'Use this'}</span></button>`;}).join('')}</div>`:''}
   ${S.ui.meth===ei?`<div style="display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:10px"><div class="row wrapx" style="gap:6px" role="group" aria-label="Method for ${esc(title(k))}">${Object.keys(METH).map(c=>`<button type="button" class="chip" data-act="setm" data-e="${ei}" data-v="${c}" aria-pressed="${mOf(e,t)===c}">${METH[c]}</button>`).join('')}</div>
   ${MDESC[mOf(e,t)]?`<span class="xs mut">${MDESC[mOf(e,t)]}. Applies to today; next time starts with the same method.</span>`:''}
@@ -287,7 +297,7 @@ const asTsv=r=>r.map(x=>String(x??'').replace(/[\t\r\n]+/g,' ')).join('\t');
 function liftData(from){const rows=[];for(const w of Object.values(S.workouts).sort((a,b)=>a.date<b.date?-1:1)){if(w.date<from||w.imported)continue;
  const note=[w.deload?'Deload':'',...(w.tags||[]),w.notes||''].filter(Boolean);
  for(const e of (w.ex||[])){const s=(e.s||[]);if(!s.some(Boolean))continue;const p=parts(e.k);const cells=[];for(let i=0;i<6;i++){const x=s[i];cells.push(x?x[0]:'',x?x[1]:'');}
-  const n=note.slice();if(perSide(e.k))n.unshift('Per side');if(e.k!==e.o)n.push('Swap for '+title(e.o)+' ('+parts(e.o).e+')');if(e.p)n.push('Superset with '+title(e.p));
+  const n=note.slice();if(perSide(e.k))n.unshift('Per side');if(isUni(e.k))n.push('Single '+uniWord(e.k)+': weight and reps per '+uniWord(e.k));if(e.k!==e.o&&uniBase(e.k)!==e.o)n.push('Swap for '+title(e.o)+' ('+parts(e.o).e+')');if(e.p)n.push('Superset with '+title(e.p));
   rows.push([w.date,w.loc||'',p.m,p.v,p.e,METH[e.m||mOf(e,target(e.k,w.date,false,3,w.session))]||'Straight',...cells,n.join('; ')]);}}
  return rows;}
 function cardioData(from){const rows=[];for(const w of Object.values(S.workouts).sort((a,b)=>a.date<b.date?-1:1)){if(w.date<from||w.imported)continue;const note=[w.deload?'Deload':'',...(w.tags||[]),w.notes||''].filter(Boolean).join('; ');
@@ -295,7 +305,7 @@ function cardioData(from){const rows=[];for(const w of Object.values(S.workouts)
 function liftRows(from){const rows=[];for(const w of Object.values(S.workouts).sort((a,b)=>a.date<b.date?-1:1)){if(w.date<from||w.imported)continue;
  const note=[w.deload?'Deload':'',...(w.tags||[]),w.notes||''].filter(Boolean);
  for(const e of (w.ex||[])){const s=(e.s||[]);if(!s.some(Boolean))continue;const p=parts(e.k);const cells=[];for(let i=0;i<6;i++){const x=s[i];cells.push(x?x[0]:'',x?x[1]:'');}
-  const n=note.slice();if(perSide(e.k))n.unshift('Per side');if(e.k!==e.o)n.push('Swap for '+title(e.o)+' ('+parts(e.o).e+')');if(e.p)n.push('Superset with '+title(e.p));
+  const n=note.slice();if(perSide(e.k))n.unshift('Per side');if(isUni(e.k))n.push('Single '+uniWord(e.k)+': weight and reps per '+uniWord(e.k));if(e.k!==e.o&&uniBase(e.k)!==e.o)n.push('Swap for '+title(e.o)+' ('+parts(e.o).e+')');if(e.p)n.push('Superset with '+title(e.p));
   rows.push([w.date,w.loc||'',p.m,p.v,p.e,METH[e.m||mOf(e,target(e.k,w.date,false,3,w.session))]||'Straight',...cells,n.join('; ')].map(csvq).join(','));}}
  return rows;}
 function cardioRows(from){const rows=[];for(const w of Object.values(S.workouts).sort((a,b)=>a.date<b.date?-1:1)){if(w.date<from||w.imported)continue;const note=[w.deload?'Deload':'',...(w.tags||[]),w.notes||''].filter(Boolean).join('; ');
@@ -361,6 +371,10 @@ document.addEventListener('click',async ev=>{const b=ev.target.closest('[data-ac
  case 'add':W.ex[ei].x=(W.ex[ei].x||0)+1;S.ui.edit=null;commit();break;
  case 'rem':{const e=W.ex[ei];const n=nSets(e);e.x=(e.x||0)-1;if(e.s.length>=n)e.s.length=n-1;S.ui.edit=null;commit();break;}
  case 'swap':S.ui.swap=S.ui.swap===ei?null:ei;S.ui.meth=null;render();break;
+ case 'uni':{const e=W.ex[ei];if(e.s.some(Boolean)){toast('You have sets logged for this exercise today. Clear them first, then switch.');break;}
+  const on=!isUni(e.k),b=uniBase(e.k);e.k=on?uniKey(b):b;e.x=0;S.ui.edit=null;S.ui.swap=null;
+  if(e.o===b){st.uni={...(st.uni||{}),[b]:on};if(!on)delete st.uni[b];S.pending['settings']=1;st.t=Date.now();}
+  commit();toast(on?'Single '+uniWord(b)+': log the weight and reps for one '+uniWord(b)+'. It stays single in future sessions until you switch back.':'Back to two '+uniWord(b)+'s.');break;}
  case 'swapTo':{const e=W.ex[ei];if(e.s.some(Boolean)&&e.k!==v){e.s=[];}e.k=v;e.x=0;S.ui.swap=null;S.ui.edit=null;commit();break;}
  case 'drop':W.ex.splice(ei,1);S.ui.edit=null;S.ui.swap=null;commit();break;
  case 'addex':{const k=$('addex').value;if(!k)break;if(k==='__new'){S.ui.nx={to:'today'};render();break;}W.ex.push({o:k,k,x:0,s:[]});if(W.session==='Rest')W.session='Custom';commit();break;}
